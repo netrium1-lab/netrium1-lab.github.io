@@ -510,25 +510,45 @@
 
   function updateEngineStatusBadge() {
     const el = document.getElementById('engineModeBadge');
-    if (!el) return;
+    const subEl = document.getElementById('engineModeSubNote');
+    const cfgBtn = document.getElementById('btnOpenEngineConfig');
     const worker = getWorkerUrl();
     const gKey = getGeminiKey();
+
+    // 2번 본사 통합 워커 정책: 일반 코치 화면에서는 API 키 설정 버튼을 숨김 (관리자만 설정)
+    if (cfgBtn) {
+      cfgBtn.style.display = isAdminView ? 'block' : 'none';
+    }
+    if (!el) return;
+
     if (worker) {
-      el.textContent = '🟢 Cloud Run 풀스택 AI 워커 연결';
-      el.style.background = 'rgba(16,185,129,0.2)';
+      el.textContent = '🟢 본사 AI 스튜디오 자동 연결됨';
+      el.style.background = 'rgba(16,185,129,0.22)';
       el.style.color = '#6ee7b7';
-    } else if (gKey) {
-      el.textContent = '🔵 Gemini API 직결 + CapCut ZIP 모드';
-      el.style.background = 'rgba(59,130,246,0.2)';
-      el.style.color = '#93c5fd';
-    } else {
-      el.textContent = '🟡 스마트 로컬 시뮬레이션 + CapCut ZIP 모드';
+      if (subEl) subEl.textContent = '별도 API 키 입력 없이 바로 제작 가능합니다';
+    } else if (!isAdminView) {
+      el.textContent = '🟡 본사 AI 서버 연결 준비 중';
       el.style.background = 'rgba(245,158,11,0.2)';
       el.style.color = '#fde68a';
+      if (subEl) subEl.textContent = '본사 관리자홈(4-4) 워커 연결 시 자동 활성화';
+    } else if (gKey) {
+      el.textContent = '🔵 관리자 직결 모드 (Gemini API 활성)';
+      el.style.background = 'rgba(59,130,246,0.22)';
+      el.style.color = '#93c5fd';
+      if (subEl) subEl.textContent = '본사 Cloud Run 워커 연결 전 관리자 테스트 중';
+    } else {
+      el.textContent = '⚪ 관리자 AI 연결 설정 필요';
+      el.style.background = 'rgba(148,163,184,0.22)';
+      el.style.color = '#e2e8f0';
+      if (subEl) subEl.textContent = '워커 URL 또는 관리자 테스트 키를 등록하세요';
     }
   }
 
   function openEngineConfigModal() {
+    if (!isAdminView) {
+      alert('본사 통합 AI 서버 설정은 관리자 전용입니다.\n관리자홈 [04. 디지털 자서전 > 4-4. 일대기 다큐 스튜디오]에서 연결됩니다.');
+      return;
+    }
     const m = document.getElementById('engineConfigModal');
     if (!m) return;
     document.getElementById('cfgWorkerUrl').value = getWorkerUrl();
@@ -652,8 +672,8 @@
         }
       }
 
-      // 2순위: 브라우저 직결 Gemini API 호출
-      const geminiKey = getGeminiKey();
+      // 2순위: 관리자 화면 직결 Gemini API 호출 (코치 화면에서는 본사 워커만 사용)
+      const geminiKey = isAdminView ? getGeminiKey() : '';
       if (!generatedScenes && geminiKey) {
         try {
           generatedScenes = await callGeminiDirectScenario(geminiKey, p, sourceText, sceneCount, targetSec);
@@ -682,6 +702,62 @@
     } finally {
       if (btn) { btn.disabled = false; btn.innerHTML = origText; }
     }
+  }
+
+  // 브라우저 CORS 100% 통과 실시간 Gemini 가용 모델 자동 탐색 캐시
+  let _discoveredModelsCache = null;
+
+  async function discoverGeminiModels(apiKey) {
+    if (_discoveredModelsCache && _discoveredModelsCache.key === apiKey) {
+      return _discoveredModelsCache;
+    }
+    const textModels = [];
+    const imageModels = [];
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+      if (res.ok) {
+        const data = await res.json();
+        const models = Array.isArray(data.models) ? data.models : [];
+        models.forEach(m => {
+          const id = String(m.name || '').replace(/^models\//, '');
+          const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+          if (!methods.includes('generateContent')) return;
+          if (/image|nano-banana/i.test(id)) {
+            imageModels.push(id);
+          } else if (/gemini-/i.test(id) && !/embedding|tts|transcribe|live|audio|vision/i.test(id)) {
+            textModels.push(id);
+          }
+        });
+      }
+    } catch (e) {
+      console.warn('[Model Discovery Fallback]', e);
+    }
+
+    // 최신 이미지 생성 모델 우선순위 정렬
+    const imgPriority = [
+      'gemini-nano-banana-2.1',
+      'gemini-3-pro-image-preview',
+      'gemini-3-pro-image',
+      'gemini-3.1-flash-image-preview',
+      'gemini-3.1-flash-lite-image',
+      'gemini-2.5-flash-image',
+      'gemini-2.5-flash-image-preview',
+      'gemini-2.0-flash-exp-image-generation'
+    ];
+    const sortedImages = [];
+    imgPriority.forEach(p => { if (imageModels.includes(p)) sortedImages.push(p); });
+    imageModels.forEach(id => { if (!sortedImages.includes(id)) sortedImages.push(id); });
+    // 탐색 목록이 비었더라도 표준 후보군 포함
+    imgPriority.forEach(p => { if (!sortedImages.includes(p)) sortedImages.push(p); });
+
+    const txtPriority = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+    const sortedText = [];
+    txtPriority.forEach(p => { if (textModels.includes(p)) sortedText.push(p); });
+    textModels.forEach(id => { if (!sortedText.includes(id)) sortedText.push(id); });
+    txtPriority.forEach(p => { if (!sortedText.includes(p)) sortedText.push(p); });
+
+    _discoveredModelsCache = { key: apiKey, imageModels: sortedImages, textModels: sortedText };
+    return _discoveredModelsCache;
   }
 
   async function callGeminiDirectScenario(apiKey, project, sourceText, sceneCount, targetSec) {
@@ -720,34 +796,37 @@ ${sourceText.slice(0, 12000)}
 - motionMode는 전체 씬 중 핵심 감정 씬 약 45%만 "ai_i2v", 나머지는 "ken_burns"로 배분하세요.
 - shortsSelected는 1분~1분 30초 숏츠용 하이라이트(훅+절정+감동 에필로그)로 가장 울림이 큰 9~10개 씬에만 true로 설정하세요.`;
 
-    // 최신 Gemini Interactions API (/v1beta/interactions + gemini-3.8-flash)
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Api-Revision': '2026-05-20'
-      },
-      body: JSON.stringify({
-        model: 'gemini-3.8-flash',
-        input: prompt,
-        store: false
-      })
-    });
-    if (!res.ok) throw new Error(`Gemini Interactions HTTP ${res.status}`);
-    const data = await res.json();
-    const steps = data.steps || [];
-    let rawText = '';
-    for (let i = steps.length - 1; i >= 0; i--) {
-      if (steps[i].type === 'model_output' && Array.isArray(steps[i].content)) {
-        const txtParts = steps[i].content.filter(c => c.type === 'text' && c.text).map(c => c.text);
-        if (txtParts.length) { rawText = txtParts.join(''); break; }
+    // 브라우저 CORS 안전한 표준 v1beta generateContent + 가용 최신 모델 자동 탐색
+    const discovered = await discoverGeminiModels(apiKey);
+    const candidates = discovered.textModels.slice(0, 4);
+    let lastErr = null;
+
+    for (const modelName of candidates) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json' }
+          })
+        });
+        if (!res.ok) {
+          lastErr = new Error(`${modelName} HTTP ${res.status}`);
+          continue;
+        }
+        const data = await res.json();
+        const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text) || '';
+        if (!rawText) continue;
+        const cleanJson = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        const parsed = JSON.parse(cleanJson);
+        return Array.isArray(parsed) ? parsed : (parsed.scenes || []);
+      } catch (e) {
+        lastErr = e;
       }
     }
-    if (!rawText) throw new Error('Empty Gemini response');
-    const cleanJson = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-    const parsed = JSON.parse(cleanJson);
-    return Array.isArray(parsed) ? parsed : (parsed.scenes || []);
+    throw lastErr || new Error('Gemini 시나리오 생성 실패');
   }
 
   function buildSmartLocalScenario(project, sourceText, sceneCount) {
@@ -1330,6 +1409,30 @@ ${sourceText.slice(0, 12000)}
     renderSceneImageGridOnly();
   }
 
+  function resetAgeAnchorSheet() {
+    if (!currentDocu) return;
+    if (!confirm('기존에 생성된 연령별 캐릭터 시트 이미지를 모두 비우고 새로 생성하시겠습니까?\n(등록된 주인공 원본 사진은 유지됩니다.)')) return;
+    const sources = (currentDocu.characterAnchors.sourcePhotos || []).filter(Boolean);
+    const primaryPhoto = sources[0] || '';
+    const ages = currentDocu.characterAnchors.ages;
+    ['child', 'youth', 'middle', 'senior', 'present'].forEach(k => {
+      if (!ages[k]) return;
+      if (k === 'present' && primaryPhoto && !isDefaultDemoPhoto(primaryPhoto)) {
+        ages[k].imageUrl = primaryPhoto;
+        ages[k].source = 'photo';
+        ages[k].approved = true;
+      } else {
+        ages[k].imageUrl = '';
+        ages[k].source = 'ai';
+        ages[k].approved = false;
+      }
+    });
+    setStep2ErrorBanner('');
+    persistCurrentDocu(true);
+    renderStep2Images();
+    showToast('🔄 연령별 시트가 초기화되었습니다. 이제 [✨ 원본 참조 · 연령별 인물 자동 생성]을 눌러 주세요.');
+  }
+
   // =========================================================================
   // 4-C. 주인공 원본 사진 참조 → 연령별 5종 캐릭터 시트 실제 AI 생성
   // =========================================================================
@@ -1345,13 +1448,19 @@ ${sourceText.slice(0, 12000)}
     }
 
     const workerUrl = getWorkerUrl();
-    const geminiKey = getGeminiKey();
+    const geminiKey = isAdminView ? getGeminiKey() : '';
 
     if (!workerUrl && !geminiKey) {
+      if (!isAdminView) {
+        setStep2ErrorBanner(
+          `<strong>⚠️ 본사 AI 스튜디오 서버(Cloud Run 워커)가 아직 연결되지 않았습니다.</strong><br>` +
+          `본사 관리자에게 <strong>[관리자홈 4-4 → 백엔드 워커 연결]</strong>을 요청하시면 별도 API 키 없이 즉시 AI 생성이 가능합니다.`
+        );
+        return;
+      }
       setStep2ErrorBanner(
-        `<strong>⚠️ 실제 AI 연령별 인물 생성을 위해 Google Gemini API 키가 필요합니다.</strong><br>` +
-        `좌측 하단 <strong>[⚙️ 워커 URL / Gemini 키 설정]</strong>에 Google AI Studio API 키를 등록하시면 업로드하신 주인공 원본 사진을 참조하여 유년기·청년기·중년기·장년기 인물을 실제 AI로 생성합니다.` +
-        ` <button type="button" class="mini-btn primary" style="margin-left:8px;" onclick="DocuApp.openEngineConfigModal()">🔑 API 키 지금 등록하기</button>`
+        `<strong>⚠️ 실제 AI 연령별 인물 생성을 위해 Cloud Run 워커 또는 관리자 Gemini API 키가 필요합니다.</strong><br>` +
+        `<button type="button" class="mini-btn primary" style="margin-top:6px;" onclick="DocuApp.openEngineConfigModal()">⚙️ 관리자 AI 연결 설정 열기</button>`
       );
       openEngineConfigModal();
       return;
@@ -1491,74 +1600,36 @@ ${sourceText.slice(0, 12000)}
     }
   }
 
-  // 멀티 참조 이미지 배열([{mime_type, data, label}])을 받아 최신 Gemini 이미지 모델로 실제 AI 이미지 생성
+  // 멀티 참조 이미지 배열([{mime_type, data, label}])을 받아 브라우저 CORS 100% 통과 방식으로 실제 AI 이미지 생성
   async function callGeminiImageGen(apiKey, promptText, refItems, aspectRatio) {
     const ratio = aspectRatio || '16:9';
     const validRefs = Array.isArray(refItems) ? refItems.filter(r => r && r.data && r.mime_type) : [];
     const attemptErrors = [];
 
-    // ---- 1순위: 최신 Gemini Interactions API (gemini-nano-banana-2.1 -> gemini-3-pro-image -> gemini-3.1-flash-lite-image) ----
-    const interactionModels = ['gemini-nano-banana-2.1', 'gemini-3-pro-image', 'gemini-3.1-flash-lite-image'];
-    const interactionInput = validRefs.map(r => ({
-      type: 'image',
-      mime_type: r.mime_type,
-      data: r.data
-    }));
-    interactionInput.push({ type: 'text', text: promptText });
+    // 1) 대표님 API 키에서 실제로 접근 가능한 이미지 모델 목록 실시간 자동 탐색 (CORS preflight 없음!)
+    const discovered = await discoverGeminiModels(apiKey);
+    const modelList = discovered.imageModels.slice(0, 6);
 
-    for (const modelName of interactionModels) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(apiKey)}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Api-Revision': '2026-05-20'
-          },
-          body: JSON.stringify({
-            model: modelName,
-            input: interactionInput,
-            response_format: { type: 'image', aspect_ratio: ratio },
-            store: false
-          })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const extracted = extractImageFromGeminiResponse(data);
-          if (extracted) return extracted;
-          attemptErrors.push(`${modelName}(interactions): 응답에 이미지 없음`);
-        } else {
-          const errTxt = await res.text().catch(() => '');
-          attemptErrors.push(`${modelName}(interactions) HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
-          // 401/403 API 키 자체 오류면 즉시 중단
-          if (res.status === 401 || (res.status === 400 && /API_KEY_INVALID/i.test(errTxt))) {
-            throw new Error(`API 키 오류 (HTTP ${res.status}): 유효한 Google Gemini API 키를 확인해 주세요.`);
-          }
-        }
-      } catch (err) {
-        if (/API 키 오류/.test(err.message)) throw err;
-        attemptErrors.push(`${modelName}(interactions): ${err.message}`);
-      }
-    }
+    const ratioInstruction = ratio === '4:3'
+      ? 'Compose as a clean 4:3 upper-body portrait frame.'
+      : 'Compose as a cinematic 16:9 widescreen film frame.';
 
-    // ---- 2순위: 브라우저 CORS 커스텀 헤더 제약 우회용 표준 v1beta REST 폴백 ----
-    const fallbackModels = ['gemini-nano-banana-2.1', 'gemini-3-pro-image', 'gemini-2.5-flash-image'];
     const parts = validRefs.map(r => ({
       inlineData: { mimeType: r.mime_type, data: r.data }
     }));
-    parts.push({ text: promptText });
+    parts.push({ text: `${promptText}\n${ratioInstruction}` });
 
-    for (const modelName of fallbackModels) {
+    // 2) 브라우저 CORS가 100% 허용하는 순수 Content-Type 헤더(커스텀 Api-Revision 헤더 제거!)로 호출
+    for (const modelName of modelList) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ parts }],
+            contents: [{ role: 'user', parts }],
             generationConfig: {
-              responseModalities: ['IMAGE', 'TEXT'],
-              imageConfig: { aspectRatio: ratio }
+              responseModalities: ['TEXT', 'IMAGE']
             }
           })
         });
@@ -1566,17 +1637,27 @@ ${sourceText.slice(0, 12000)}
           const data = await res.json();
           const extracted = extractImageFromGeminiResponse(data);
           if (extracted) return extracted;
-          attemptErrors.push(`${modelName}(rest): 응답에 이미지 없음`);
+          const finishReason = (data.candidates && data.candidates[0] && data.candidates[0].finishReason) || 'NO_IMAGE';
+          attemptErrors.push(`${modelName}: 이미지 미반환 (${finishReason})`);
         } else {
           const errTxt = await res.text().catch(() => '');
-          attemptErrors.push(`${modelName}(rest) HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
+          let brief = errTxt.slice(0, 140);
+          try {
+            const ej = JSON.parse(errTxt);
+            if (ej.error && ej.error.message) brief = ej.error.message.slice(0, 160);
+          } catch (e) {}
+          attemptErrors.push(`${modelName} (HTTP ${res.status}): ${brief}`);
+          if (res.status === 401 || /API_KEY_INVALID/i.test(errTxt)) {
+            throw new Error(`API 키 오류 (HTTP ${res.status}): 유효한 Google Gemini API 키를 확인해 주세요.`);
+          }
         }
       } catch (err) {
-        attemptErrors.push(`${modelName}(rest): ${err.message}`);
+        if (/API 키 오류/.test(err.message)) throw err;
+        attemptErrors.push(`${modelName}: ${err.message}`);
       }
     }
 
-    throw new Error(attemptErrors.slice(0, 3).join(' | ') || '이미지 생성 API 호출 실패');
+    throw new Error(attemptErrors.join('\n') || '이미지 생성 가능한 Gemini 모델을 찾지 못했습니다.');
   }
 
   function extractImageFromGeminiResponse(data) {
@@ -1622,11 +1703,18 @@ ${sourceText.slice(0, 12000)}
     setStep2ErrorBanner('');
 
     const workerUrl = getWorkerUrl();
-    const geminiKey = getGeminiKey();
+    const geminiKey = isAdminView ? getGeminiKey() : '';
     if (!workerUrl && !geminiKey) {
+      if (!isAdminView) {
+        setStep2ErrorBanner(
+          `<strong>⚠️ 본사 AI 스튜디오 서버(Cloud Run 워커)가 아직 연결되지 않았습니다.</strong><br>` +
+          `본사 관리자에게 <strong>[관리자홈 4-4 → 백엔드 워커 연결]</strong>을 요청해 주세요.`
+        );
+        return;
+      }
       setStep2ErrorBanner(
-        `<strong>⚠️ 씬 이미지 AI 생성을 위해 Google Gemini API 키(또는 Cloud Run 워커)가 필요합니다.</strong> ` +
-        `<button type="button" class="mini-btn primary" style="margin-left:8px;" onclick="DocuApp.openEngineConfigModal()">🔑 API 키 등록하기</button>`
+        `<strong>⚠️ 씬 이미지 AI 생성을 위해 Cloud Run 워커 또는 관리자 Gemini API 키가 필요합니다.</strong> ` +
+        `<button type="button" class="mini-btn primary" style="margin-left:8px;" onclick="DocuApp.openEngineConfigModal()">⚙️ 관리자 설정 열기</button>`
       );
       openEngineConfigModal();
       return;
@@ -2480,6 +2568,7 @@ ${sourceText.slice(0, 12000)}
     removeSourcePhoto,
     uploadAgeAnchorPhoto,
     toggleAnchorApprove,
+    resetAgeAnchorSheet,
     addSupportingCast,
     updateSupportingCastField,
     uploadSupportingCastPhoto,

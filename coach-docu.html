@@ -473,12 +473,13 @@
         <div id="statSceneSummary" style="font-size:0.72rem; color:#cbd5e1; text-align:center; margin-top:8px;">0씬 · 이미지 0장</div>
       </div>
 
-      <!-- AI 엔진 상태 -->
+      <!-- AI 엔진 상태 (2번 본사 통합 워커 정책: 일반 코치에게는 키 설정 버튼 숨김) -->
       <div class="sb-box">
-        <div class="sb-label">🤖 AI 엔진 연결 상태</div>
-        <div id="engineModeBadge" style="font-size:0.73rem; font-weight:800; padding:6px 8px; border-radius:8px; margin-bottom:8px; text-align:center;">확인 중...</div>
-        <button type="button" onclick="DocuApp.openEngineConfigModal()" style="width:100%; padding:7px; border-radius:8px; border:1px solid rgba(194,155,56,0.45); background:rgba(194,155,56,0.14); color:#f6e7c1; font-size:0.75rem; font-weight:800; cursor:pointer;">
-          ⚙️ 워커 URL / Gemini 키 설정
+        <div class="sb-label">🤖 본사 AI 스튜디오 연결</div>
+        <div id="engineModeBadge" style="font-size:0.73rem; font-weight:800; padding:6px 8px; border-radius:8px; margin-bottom:6px; text-align:center;">확인 중...</div>
+        <div id="engineModeSubNote" style="font-size:0.68rem; color:#94a3b8; text-align:center; line-height:1.4; margin-bottom:8px;">별도 API 키 입력 없이 제작 가능합니다</div>
+        <button type="button" id="btnOpenEngineConfig" onclick="DocuApp.openEngineConfigModal()" style="display:none; width:100%; padding:7px; border-radius:8px; border:1px solid rgba(194,155,56,0.45); background:rgba(194,155,56,0.14); color:#f6e7c1; font-size:0.75rem; font-weight:800; cursor:pointer;">
+          ⚙️ [관리자 전용] 워커 / 키 설정
         </button>
       </div>
     </aside>
@@ -591,6 +592,7 @@
                   <input type="file" accept="image/*" multiple style="display:none;" onchange="DocuApp.handleSourcePhotoUpload(event)" />
                 </label>
                 <button type="button" class="btn btn-primary" onclick="DocuApp.generateAgeAnchorSheet()">✨ 원본 참조 · 연령별 인물 자동 생성</button>
+                <button type="button" class="btn btn-outline" onclick="DocuApp.resetAgeAnchorSheet()" title="기존에 생성된 연령별 이미지를 비우고 새로 생성">🔄 시트 초기화</button>
               </div>
             </div>
 
@@ -840,25 +842,25 @@
   <div class="modal-bg" id="engineConfigModal" onclick="if(event.target === this) DocuApp.closeEngineConfigModal()">
     <div class="modal-box">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h3 style="font-family:var(--serif); color:#14281f; font-size:1.1rem;">⚙️ AI 엔진 · Cloud Run 워커 연결 설정</h3>
+        <h3 style="font-family:var(--serif); color:#14281f; font-size:1.1rem;">⚙️ [관리자 전용] 본사 Cloud Run 워커 · AI 엔진 연결</h3>
         <button type="button" onclick="DocuApp.closeEngineConfigModal()" style="border:none; background:none; font-size:1.25rem; cursor:pointer;">✕</button>
       </div>
       <div style="display:flex; flex-direction:column; gap:12px;">
         <div>
-          <label class="field-lbl">1. Google Cloud Run 백엔드 워커 URL (풀 자동화 권장)</label>
+          <label class="field-lbl">1. 본사 Google Cloud Run 백엔드 워커 URL (권장 — 모든 코치 자동 연결)</label>
           <input type="url" id="cfgWorkerUrl" class="studio-input" placeholder="https://yebaek-docu-worker-xxxx-du.a.run.app" />
         </div>
         <div>
-          <label class="field-lbl">2. 워커 API 인증 키 (선택)</label>
+          <label class="field-lbl">2. 워커 관리자 보안 키 (선택)</label>
           <input type="password" id="cfgWorkerKey" class="studio-input" placeholder="선택 입력" />
         </div>
         <div>
-          <label class="field-lbl">3. Google Gemini API Key (워커 미연결 시 브라우저 직결 대본·이미지 생성용)</label>
+          <label class="field-lbl">3. 관리자 테스트용 Google Gemini API Key (관리자 PC 전용 · 코치 화면에는 절대 표시 안 됨)</label>
           <input type="password" id="cfgGeminiKey" class="studio-input" placeholder="AIzaSy..." />
         </div>
         <p style="font-size:0.75rem; color:#64748b; background:#f8fafc; padding:10px; border-radius:8px; line-height:1.5;">
-          • <strong>Cloud Run 워커 연결 시</strong>: 연령별 얼굴 일관성 이미지(FLUX/Gemini), Veo/Kling 영상화, ElevenLabs 어르신 보이스 클로닝, FFmpeg 1080p 본편·9:16 숏츠 MP4 합성이 서버에서 자동 실행됩니다.<br>
-          • <strong>브라우저 직결 모드</strong>: 서버 배포 전에도 Gemini API 키만으로 시나리오·이미지 생성, 시사회 미리보기 및 CapCut PC 프로젝트(.zip) 내보내기를 즉시 사용할 수 있습니다.
+          • <strong>본사 통합 워커 방식(권장)</strong>: 관리자홈 4-4에 Cloud Run 워커 URL을 한 번만 등록하면, 카톡 링크로 접속한 모든 공인 코치는 <strong>별도 API 키 입력 없이</strong> 본사 서버를 통해 안전하게 대본·이미지·영상·숏츠를 제작합니다.<br>
+          • <strong>관리자 테스트 직결 모드</strong>: 워커 배포 전에도 관리자 화면에서는 등록된 Gemini 키로 브라우저 CORS 안전 모델을 자동 탐색해 즉시 시연·테스트할 수 있습니다.
         </p>
         <div style="display:flex; justify-content:flex-end; gap:8px;">
           <button type="button" class="btn btn-outline" onclick="DocuApp.closeEngineConfigModal()">취소</button>
