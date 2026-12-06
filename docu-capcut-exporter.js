@@ -460,12 +460,14 @@ ${spineClips.join('\n')}
       `- 주인공: ${(project.protagonist && project.protagonist.name) || '-'}`,
       `- 총 씬 수: ${workingScenes.length}씬 · 예상 러닝타임: ${pad2(Math.floor(totalDurationSec / 60))}:${pad2(totalDurationSec % 60)}`,
       '',
-      '| 씬 | 막/연도 | 연령대 | 길이(초) | 모션 | 나레이션 | 미디어 파일 |',
-      '|---|---|---|---|---|---|---|'
+      '| 씬 | 막/연도 | 연령대 | 길이(초) | 모션 · 연기 모드 | 캐릭터 연기 지시 | 나레이션 | 미디어 파일 |',
+      '|---|---|---|---|---|---|---|---|'
     ];
     workingScenes.forEach((sc, i) => {
+      const actTag = sc.actingStyle === 'dialogue_lip' ? '대사·립싱크' : sc.actingStyle === 'ambient_sound' ? '현장음 연기' : '무성 감정 연기';
+      const actNote = ((sc.actingDirection || '-') + (sc.dialogueLine ? ` (“${sc.dialogueLine}”)` : '')).replace(/\|/g, ' ');
       cuesheetLines.push(
-        `| ${i + 1} | ${sc.actLabel || ''} (${sc.eraYear || ''}) | ${sc.ageStage || ''} | ${getSceneDuration(sc, isShorts).toFixed(1)}s | ${sc.motionMode || 'ken_burns'} | ${(sc.narration || '').replace(/\|/g, ' ')} | ${sc._bundledVideoName || sc._bundledImageName || '-'} |`
+        `| ${i + 1} | ${sc.actLabel || ''} (${sc.eraYear || ''}) | ${sc.ageStage || ''} | ${getSceneDuration(sc, isShorts).toFixed(1)}s | ${sc.motionMode || 'ken_burns'} (${actTag}) | ${actNote} | ${(sc.narration || '').replace(/\|/g, ' ')} | ${sc._bundledVideoName || sc._bundledImageName || '-'} |`
       );
     });
 

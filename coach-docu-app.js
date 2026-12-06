@@ -61,10 +61,37 @@
   };
 
   const STYLE_PROMPTS = {
-    korean_cinematic_film: 'Korean prestige biographical documentary 35mm film photography, authentic Korean historical wardrobe and architecture, warm natural lighting, emotional cinema still, ultra-detailed',
-    warm_analog_film: 'Nostalgic warm analog Kodak Portra 400 film photography, gentle golden hour light, soft film grain, authentic Korean family memory atmosphere',
+    korean_cinematic_film: 'Korean prestige biographical documentary 35mm film photography, authentic South Korean historical wardrobe and architecture (never Japanese or Chinese), warm natural lighting, emotional cinema still, ultra-detailed',
+    warm_analog_film: 'Nostalgic warm analog Kodak Portra 400 film photography, gentle golden hour light, soft film grain, authentic South Korean family memory atmosphere',
     watercolor_editorial: 'High-end Korean editorial warm watercolor and gouache illustration, poetic nostalgic lighting, delicate brush textures, storybook dignity'
   };
+
+  const ACTING_STYLE_META = {
+    silent_emotion: { label: '🎭 무성 감정 연기', badgeBg: '#eef2ff', badgeColor: '#3730a3' },
+    ambient_sound:  { label: '🔊 현장음 연기',   badgeBg: '#ecfdf5', badgeColor: '#065f46' },
+    dialogue_lip:   { label: '🗣️ 대사·립싱크',   badgeBg: '#fef3c7', badgeColor: '#92400e' }
+  };
+
+  // 연도별 한국 근현대사 배경·의복·소품 자동 고증 가이드
+  function getKoreanEraContext(eraYearStr) {
+    const yr = parseInt(String(eraYearStr || '').replace(/[^0-9]/g, ''), 10) || 1975;
+    if (yr < 1960) {
+      return `${yr} rural South Korea: traditional Korean hanok or thatched-roof mud-wall courtyard, cast-iron gamasot hearth smoke, cotton hanbok and black rubber shoes (gomusin), unpaved village lane, authentic Korean post-war warmth (strictly Korean, never Japanese or Chinese)`;
+    }
+    if (yr < 1970) {
+      return `${yr} South Korea: vintage rural train station with steam locomotive, classic black student uniform or modest wool coat, old Korean street market and alleyways, warm nostalgic 1960s Korean atmosphere`;
+    }
+    if (yr < 1980) {
+      return `${yr} South Korea: 1970s Seoul industrial alley or cozy single-room family home (dankanbang) with warm tungsten bulb, mother-of-pearl cabinet (jagaechang), briquette stove, modest 1970s Korean attire, authentic Korean TV drama period accuracy`;
+    }
+    if (yr < 1990) {
+      return `${yr} South Korea: 1980s red-brick Korean residential neighborhood or modest workshop office, vintage Korean signage, warm family dinner table, 1980s Korean casual/office wardrobe`;
+    }
+    if (yr < 2010) {
+      return `${yr} South Korea: modern Korean apartment living room or family gathering venue, warm home lighting, 1990s-2000s everyday Korean family attire`;
+    }
+    return `${yr} contemporary South Korea: sunlit warm modern Korean home or serene hanok-inspired living room, elegant dignified contemporary Korean clothing, golden hour window sunlight`;
+  }
 
   function esc(str) {
     return String(str || '')
@@ -784,16 +811,21 @@ ${sourceText.slice(0, 12000)}
     "ageStage": "child",
     "narration": "한국어 다큐 나레이션 1~2문장 (35~55자, 자연스럽게 낭독 시 약 8~10초)",
     "subtitle": "화면 하단 2줄 자막 (줄바꿈 \\n 포함)",
-    "visualDesc": "한국어 장면 연출 지문",
-    "imagePromptEn": "Detailed English prompt keeping protagonist face consistent with reference portrait for this age, authentic Korean historical period setting, ${styleDesc}",
+    "visualDesc": "한국어 시대 배경·장소·소품 묘사 (예: 1963년 경주 옛 기차역 승강장, 증기기관차 연기, 보따리)",
+    "actingDirection": "한국어 배우 연기 지시 (예: 기차 창밖을 바라보며 눈시울이 붉어지다 결연히 주먹을 쥐고 고개를 든다)",
+    "actingPromptEn": "Detailed English character acting & micro-expression instruction for video AI (e.g. looks thoughtfully out the misty train window, eyes glistening with quiet determination, slowly clenches fist and lifts chin)",
+    "actingStyle": "silent_emotion",
+    "dialogueLine": "",
+    "imagePromptEn": "Detailed English prompt keeping protagonist face consistent with reference portrait for this age, strictly authentic South Korean historical period background & clothing (never Japanese or Chinese), ${styleDesc}",
     "cameraMotion": "slow_push_in",
     "motionMode": "ai_i2v",
     "shortsSelected": true
   }
 ]
 - ageStage는 반드시 "child", "youth", "middle", "senior", "present" 중 하나를 연대기순으로 사용하세요.
+- actingStyle은 기본 "silent_emotion"(무성 감정·행동 연기)을 사용하되, 기차역·비·가족 웃음 등 현장음이 감동을 주는 3~4개 씬은 "ambient_sound", 에필로그 마지막 감동 한마디 1~2개 씬은 "dialogue_lip"(이때 dialogueLine에 15자 이내 짧은 한국어 직접 대사 기입)을 사용하세요.
 - cameraMotion은 "slow_push_in", "slow_zoom_out", "gentle_pan_right", "gentle_pan_left" 중 선택하세요.
-- motionMode는 전체 씬 중 핵심 감정 씬 약 45%만 "ai_i2v", 나머지는 "ken_burns"로 배분하세요.
+- motionMode는 전체 씬 중 핵심 감정·연기 씬 약 45~50%만 "ai_i2v", 나머지는 "ken_burns"로 배분하세요.
 - shortsSelected는 1분~1분 30초 숏츠용 하이라이트(훅+절정+감동 에필로그)로 가장 울림이 큰 9~10개 씬에만 true로 설정하세요.`;
 
     // 브라우저 CORS 안전한 표준 v1beta generateContent + 가용 최신 모델 자동 탐색
@@ -878,19 +910,40 @@ ${sourceText.slice(0, 12000)}
         const eraYr = isSeniorTransition ? (birth + 65) : (cfg.year + k * 2);
         const isKeyScene = (k === 0 || k === perAct - 1);
 
+        const actActingKo = [
+          '어머니를 바라보며 수줍게 미소 짓고 작은 손으로 마당의 햇살을 만진다',
+          '기차역 플랫폼에서 멀리 지평선을 바라보다 결연히 숨을 고르고 발걸음을 내딛는다',
+          '반려자와 마주 보며 환하게 웃고 아이의 머리를 다정하게 쓰다듬는다',
+          '비 내리는 창가에서 깊은 한숨을 내쉬다 결연한 눈빛으로 고개를 들어 앞을 바라본다',
+          '완성된 자서전을 품에 안고 가족들을 향해 따뜻하게 미소 지으며 고개를 끄덕인다'
+        ][cfg.act - 1] || '차분하고 진심 어린 눈빛으로 천천히 고개를 돌리며 미소 짓는다';
+        const actActingEn = [
+          'looks warmly toward mother with a shy innocent smile, gentle natural head turn while morning mist drifts softly',
+          'gazes steadfastly down the railway horizon, takes a deep determined breath and steps forward with quiet resolve',
+          'exchanges a warm loving glance with spouse, laughs softly and gently pats the child on the shoulder',
+          'watches raindrops on the window with contemplative emotion, then raises eyes with renewed quiet strength',
+          'holds the leather memoir close to chest, looks toward family with glistening proud eyes and speaks gently'
+        ][cfg.act - 1] || 'subtle natural emotional acting, warm eye contact and gentle breathing';
+        const isLastScene = (cfg.act === 5 && k === perAct - 1);
+        const eraStr = `${Math.min(eraYr, new Date().getFullYear())}년`;
+
         scenes.push({
           sceneNo: no,
           act: cfg.act,
           actLabel: cfg.actLabel,
-          eraYear: `${Math.min(eraYr, new Date().getFullYear())}년`,
+          eraYear: eraStr,
           ageStage: ageKey,
           narration: nar,
           subtitle: sub,
-          visualDesc: `${Math.min(eraYr, new Date().getFullYear())}년 ${cfg.actLabel} — ${nar.slice(0, 42)}`,
-          imagePromptEn: `${Math.min(eraYr, new Date().getFullYear())} South Korea, ${cfg.roleEn} matching protagonist reference portrait, ${cfg.sceneEnv}, ${styleDesc}`,
+          visualDesc: `${eraStr} ${cfg.actLabel} — ${nar.slice(0, 42)}`,
+          actingDirection: actActingKo,
+          actingPromptEn: actActingEn,
+          actingStyle: isLastScene ? 'dialogue_lip' : (cfg.act === 2 || cfg.act === 4 ? 'ambient_sound' : 'silent_emotion'),
+          dialogueLine: isLastScene ? '사랑한다, 우리 아이들아. 고맙다.' : '',
+          imagePromptEn: `${getKoreanEraContext(eraStr)}, ${cfg.roleEn} matching protagonist reference portrait, ${cfg.sceneEnv}, ${styleDesc}`,
           cameraMotion: motions[(no - 1) % motions.length],
           motionMode: isKeyScene ? 'ai_i2v' : 'ken_burns',
-          shortsSelected: (k === 0 || (cfg.act === 5 && k === perAct - 1))
+          shortsSelected: (k === 0 || isLastScene)
         });
         no++;
       }
@@ -914,6 +967,10 @@ ${sourceText.slice(0, 12000)}
         narration: nar,
         subtitle: s.subtitle || nar,
         visualDesc: s.visualDesc || '',
+        actingDirection: s.actingDirection || '자연스러운 표정 변화와 따뜻한 시선으로 감정을 표현한다',
+        actingPromptEn: s.actingPromptEn || 'natural authentic emotional acting, subtle facial expression and gentle movement',
+        actingStyle: ACTING_STYLE_META[s.actingStyle] ? s.actingStyle : 'silent_emotion',
+        dialogueLine: s.dialogueLine || '',
         imagePromptEn: s.imagePromptEn || '',
         cameraMotion: s.cameraMotion || 'slow_push_in',
         motionMode: s.motionMode === 'ai_i2v' ? 'ai_i2v' : 'ken_burns',
@@ -984,11 +1041,11 @@ ${sourceText.slice(0, 12000)}
           </div>
           <div style="display:grid; grid-template-columns:1fr 1.3fr 140px; gap:8px; margin-top:8px;">
             <div>
-              <label class="field-lbl">🎬 장면 연출 (한글)</label>
+              <label class="field-lbl">🏛️ 시대 배경 · 장소 묘사 (한글)</label>
               <input type="text" class="studio-input" value="${esc(sc.visualDesc)}" oninput="DocuApp.updateSceneField(${idx}, 'visualDesc', this.value)" />
             </div>
             <div>
-              <label class="field-lbl">🎨 AI 이미지 생성 프롬프트 (영문 · 캐릭터 참조 자동 결합)</label>
+              <label class="field-lbl">🎨 AI 이미지 생성 프롬프트 (영문 · 한국 시대 고증 자동 결합)</label>
               <input type="text" class="studio-input" style="font-size:0.76rem; font-family:monospace;" value="${esc(sc.imagePromptEn)}" oninput="DocuApp.updateSceneField(${idx}, 'imagePromptEn', this.value)" />
             </div>
             <div>
@@ -998,6 +1055,26 @@ ${sourceText.slice(0, 12000)}
                 <option value="slow_zoom_out" ${sc.cameraMotion === 'slow_zoom_out' ? 'selected' : ''}>서서히 줌아웃</option>
                 <option value="gentle_pan_right" ${sc.cameraMotion === 'gentle_pan_right' ? 'selected' : ''}>오른쪽 패닝</option>
                 <option value="gentle_pan_left" ${sc.cameraMotion === 'gentle_pan_left' ? 'selected' : ''}>왼쪽 패닝</option>
+              </select>
+            </div>
+          </div>
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:8px 10px; margin-top:8px; display:grid; grid-template-columns:1.25fr 1.15fr 150px; gap:8px; align-items:end;">
+            <div>
+              <label class="field-lbl" style="color:#3730a3;">🎭 캐릭터 연기 지시 (표정 · 행동 · 감정 — 3단계 영상 AI가 그대로 연기)</label>
+              <input type="text" class="studio-input" value="${esc(sc.actingDirection || '')}" placeholder="예: 창밖을 보며 눈시울이 붉어지다 결연히 주먹을 쥔다" oninput="DocuApp.updateSceneField(${idx}, 'actingDirection', this.value)" />
+            </div>
+            <div>
+              <label class="field-lbl" style="color:#475569;">${sc.actingStyle === 'dialogue_lip' ? '🗣️ 캐릭터 직접 대사 (립싱크 발화 · 15자 이내 권장)' : '🎬 영문 연기 지시 (I2V 모델 전달용)'}</label>
+              ${sc.actingStyle === 'dialogue_lip'
+                ? `<input type="text" class="studio-input" style="border-color:#d97706; background:#fffbeb;" value="${esc(sc.dialogueLine || '')}" placeholder="예: 사랑한다, 우리 아이들아." oninput="DocuApp.updateSceneField(${idx}, 'dialogueLine', this.value)" />`
+                : `<input type="text" class="studio-input" style="font-size:0.75rem; font-family:monospace;" value="${esc(sc.actingPromptEn || '')}" oninput="DocuApp.updateSceneField(${idx}, 'actingPromptEn', this.value)" />`}
+            </div>
+            <div>
+              <label class="field-lbl">🎬 연기 연출 모드</label>
+              <select class="studio-input" style="font-size:0.77rem; font-weight:800;" onchange="DocuApp.updateSceneActingStyle(${idx}, this.value)">
+                <option value="silent_emotion" ${(sc.actingStyle || 'silent_emotion') === 'silent_emotion' ? 'selected' : ''}>🎭 무성 감정 연기</option>
+                <option value="ambient_sound" ${sc.actingStyle === 'ambient_sound' ? 'selected' : ''}>🔊 현장음 포함 연기</option>
+                <option value="dialogue_lip" ${sc.actingStyle === 'dialogue_lip' ? 'selected' : ''}>🗣️ 포인트 대사·립싱크</option>
               </select>
             </div>
           </div>
@@ -1811,6 +1888,8 @@ ${sourceText.slice(0, 12000)}
               docu_id: currentDocu.id,
               scene_no: sc.sceneNo,
               age_stage: sc.ageStage,
+              era_year: sc.eraYear || '',
+              acting_direction: sc.actingDirection || '',
               include_protagonist: includeProt,
               anchor_image_url: protDataUrl,
               supporting_cast: workerSupportingPayload,
@@ -1834,12 +1913,16 @@ ${sourceText.slice(0, 12000)}
           const bindingHeader = bindingLines.length
             ? `[MULTI-CHARACTER FACE CONSISTENCY — MUST FOLLOW STRICTLY]\n${bindingLines.join('\n')}\nShow ALL referenced people naturally interacting together in the scene below without swapping faces.\n\n`
             : '';
+          const eraAuthentic = getKoreanEraContext(sc.eraYear);
           const fullPrompt =
             `${bindingHeader}` +
-            `[SCENE DESCRIPTION (${sc.eraYear || ''})]\n` +
+            `[AUTHENTIC KOREAN HISTORICAL BACKGROUND (${sc.eraYear || ''})]\n` +
+            `${eraAuthentic}\n` +
+            `[SCENE & CHARACTER POSE]\n` +
             `${sc.imagePromptEn || sc.visualDesc}\n` +
             `Korean narrative context: ${sc.visualDesc || sc.narration}\n` +
-            `Visual Style: ${styleDesc}. Widescreen 16:9 cinema documentary frame, authentic Korean historical atmosphere, zero text or subtitles.`;
+            `Character emotional pose: ${sc.actingDirection || ''}\n` +
+            `Visual Style: ${styleDesc}. Widescreen 16:9 cinema documentary frame, strictly authentic South Korean setting (never Japanese or Chinese), zero text or subtitles.`;
           imgUrl = await callGeminiImageGen(geminiKey, fullPrompt, refItems, '16:9');
         } catch (gErr) {
           lastErrMsg = gErr.message || String(gErr);
@@ -2054,13 +2137,18 @@ ${sourceText.slice(0, 12000)}
 
     const tbody = document.getElementById('step3MediaTableBody');
     if (tbody) {
-      tbody.innerHTML = (currentDocu.scenes || []).map((sc, idx) => `
+      tbody.innerHTML = (currentDocu.scenes || []).map((sc, idx) => {
+        const actMeta = ACTING_STYLE_META[sc.actingStyle] || ACTING_STYLE_META.silent_emotion;
+        return `
         <tr>
           <td style="font-weight:850; color:#14281f; white-space:nowrap;">#${String(sc.sceneNo).padStart(2, '0')} (${esc(sc.eraYear)})</td>
           <td>
             <div style="display:flex; align-items:center; gap:8px;">
-              ${sc.imageUrl ? `<img src="${esc(sc.imageUrl)}" style="width:58px; height:34px; object-fit:cover; border-radius:6px; border:1px solid #cbd5e1;" />` : '<div style="width:58px; height:34px; background:#e2e8f0; border-radius:6px;"></div>'}
-              <div style="font-size:0.78rem; color:#334155; max-width:280px;">${esc((sc.narration || '').slice(0, 56))}...</div>
+              ${sc.imageUrl ? `<img src="${esc(sc.imageUrl)}" style="width:62px; height:36px; object-fit:cover; border-radius:6px; border:1px solid #cbd5e1;" />` : '<div style="width:62px; height:36px; background:#e2e8f0; border-radius:6px;"></div>'}
+              <div style="max-width:300px;">
+                <div style="font-size:0.78rem; color:#1e293b; font-weight:700;">${esc((sc.narration || '').slice(0, 52))}...</div>
+                <div style="font-size:0.71rem; color:#4338ca; margin-top:2px;">🎭 ${esc((sc.actingDirection || '자연스러운 감정 연기').slice(0, 48))}${sc.actingStyle === 'dialogue_lip' && sc.dialogueLine ? ` · “${esc(sc.dialogueLine)}”` : ''}</div>
+              </div>
             </div>
           </td>
           <td>
@@ -2071,9 +2159,14 @@ ${sourceText.slice(0, 12000)}
             </div>
           </td>
           <td>
-            <button type="button" class="mini-btn ${sc.motionMode === 'ai_i2v' ? 'primary' : ''}" onclick="DocuApp.toggleSceneMotionMode(${idx})">
-              ${sc.motionMode === 'ai_i2v' ? '🎬 AI 모션 (I2V)' : '🎞️ 다큐 켄번즈'}
-            </button>
+            <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
+              <button type="button" class="mini-btn ${sc.motionMode === 'ai_i2v' ? 'primary' : ''}" onclick="DocuApp.toggleSceneMotionMode(${idx})">
+                ${sc.motionMode === 'ai_i2v' ? '🎬 AI 연기 영상(I2V)' : '🎞️ 다큐 켄번즈'}
+              </button>
+              <button type="button" class="mini-btn" style="background:${actMeta.badgeBg}; color:${actMeta.badgeColor}; border-color:transparent; font-size:0.69rem;" onclick="DocuApp.cycleSceneActingStyle(${idx})" title="클릭하여 연기 모드 전환 (무성 감정 → 현장음 → 포인트 대사)">
+                ${actMeta.label}
+              </button>
+            </div>
           </td>
           <td style="font-size:0.74rem;">
             ${sc.videoClipUrl
@@ -2081,9 +2174,29 @@ ${sourceText.slice(0, 12000)}
               : '<span style="color:#64748b;">렌더링 대기</span>'}
           </td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     }
     updateRuntimeStats();
+  }
+
+  function updateSceneActingStyle(idx, styleKey) {
+    if (!currentDocu || !currentDocu.scenes[idx]) return;
+    currentDocu.scenes[idx].actingStyle = ACTING_STYLE_META[styleKey] ? styleKey : 'silent_emotion';
+    if (styleKey === 'dialogue_lip' || styleKey === 'ambient_sound') {
+      currentDocu.scenes[idx].motionMode = 'ai_i2v';
+    }
+    persistCurrentDocu(true);
+    renderSceneScriptCards();
+    renderStep3Media();
+  }
+
+  function cycleSceneActingStyle(idx) {
+    if (!currentDocu || !currentDocu.scenes[idx]) return;
+    const order = ['silent_emotion', 'ambient_sound', 'dialogue_lip'];
+    const cur = currentDocu.scenes[idx].actingStyle || 'silent_emotion';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    updateSceneActingStyle(idx, next);
   }
 
   function handleVoiceModeChange(val) {
@@ -2582,6 +2695,8 @@ ${sourceText.slice(0, 12000)}
     handleVoiceModeChange,
     handleBgmThemeChange,
     toggleSceneMotionMode,
+    updateSceneActingStyle,
+    cycleSceneActingStyle,
     previewSceneNarration,
     generateAllNarrations,
     renderFullVideoPipeline,

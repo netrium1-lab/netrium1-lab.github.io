@@ -107,8 +107,12 @@ def generate_docu_scenario(
     "ageStage": "child",
     "narration": "한국어 다큐 나레이션 1~2문장 (35~55자, 약 8~10초)",
     "subtitle": "화면 하단 2줄 자막 (\\n으로 줄바꿈)",
-    "visualDesc": "한국어 장면 연출 지문",
-    "imagePromptEn": "English cinema prompt keeping protagonist facial identity consistent with reference portrait for this age, authentic Korean historical period setting, {style_desc}",
+    "visualDesc": "한국어 시대 배경·장소·소품 묘사",
+    "actingDirection": "한국어 배우 연기 지시 (표정·눈빛·행동)",
+    "actingPromptEn": "Detailed English character acting & micro-expression direction for video AI",
+    "actingStyle": "silent_emotion",
+    "dialogueLine": "",
+    "imagePromptEn": "English cinema prompt keeping protagonist facial identity consistent with reference portrait for this age, strictly authentic South Korean historical period setting (never Japanese or Chinese), {style_desc}",
     "cameraMotion": "slow_push_in",
     "motionMode": "ai_i2v",
     "shortsSelected": true
@@ -116,8 +120,9 @@ def generate_docu_scenario(
 ]
 규칙:
 1. ageStage는 반드시 "child", "youth", "middle", "senior", "present" 중 하나를 연대기순으로 사용하세요.
-2. 전체 씬 중 핵심 감정 씬 약 45%는 motionMode="ai_i2v", 나머지는 "ken_burns"로 배분하세요.
-3. 1분~1분 30초 숏츠용 하이라이트(훅+인생 절정+후손에게 남기는 헌사)로 가장 감동적인 9~10개 씬만 shortsSelected=true로 지정하세요.
+2. actingStyle은 기본 "silent_emotion"(무성 감정·행동 연기), 현장음이 감동을 주는 3~4개 씬은 "ambient_sound", 에필로그 감동 한마디 1~2개 씬은 "dialogue_lip"(dialogueLine에 15자 이내 한국어 대사 기입)을 사용하세요.
+3. 전체 씬 중 핵심 감정 씬 약 45~50%는 motionMode="ai_i2v", 나머지는 "ken_burns"로 배분하세요.
+4. 1분~1분 30초 숏츠용 하이라이트(훅+인생 절정+후손에게 남기는 헌사)로 가장 감동적인 9~10개 씬만 shortsSelected=true로 지정하세요.
 """
 
     interaction = client.interactions.create(
@@ -171,6 +176,22 @@ def generate_age_anchor_portrait(
     return base64.b64decode(out_img.data), (out_img.mime_type or "image/png")
 
 
+def _korean_era_context(era_year: str = "") -> str:
+    m = re.search(r"(\d{4})", str(era_year or ""))
+    yr = int(m.group(1)) if m else 1975
+    if yr < 1960:
+        return f"{yr} rural South Korea: traditional Korean hanok or thatched-roof mud-wall courtyard, gamasot hearth smoke, cotton hanbok and black gomusin rubber shoes (strictly Korean, never Japanese or Chinese)"
+    if yr < 1970:
+        return f"{yr} South Korea: vintage rural Korean train station, black student uniform or modest wool coat, old Korean street market and alleyways"
+    if yr < 1980:
+        return f"{yr} South Korea: 1970s Seoul alley or cozy single-room family home (dankanbang) with warm tungsten bulb, mother-of-pearl cabinet, modest 1970s Korean attire"
+    if yr < 1990:
+        return f"{yr} South Korea: 1980s red-brick Korean neighborhood or modest workshop office, warm family dinner table, authentic 1980s Korean wardrobe"
+    if yr < 2010:
+        return f"{yr} South Korea: modern Korean apartment living room or family gathering venue, warm lighting, 1990s-2000s Korean family attire"
+    return f"{yr} contemporary South Korea: sunlit warm modern Korean home or serene hanok-inspired living room, dignified contemporary Korean attire"
+
+
 def generate_scene_image(
     anchor_image_url: str,
     prompt_en: str,
@@ -179,6 +200,8 @@ def generate_scene_image(
     aspect_ratio: str = "16:9",
     include_protagonist: bool = True,
     supporting_cast: Optional[List[Dict[str, Any]]] = None,
+    era_year: str = "",
+    acting_direction: str = "",
 ) -> Tuple[bytes, str]:
     """
     확정된 주인공 연령별 기준 얼굴 + 이 씬에 등장하는 가족/조연 인물(아내·자녀·부모 등) 사진을
@@ -224,10 +247,13 @@ def generate_scene_image(
             + "\nShow ALL referenced people naturally interacting together in the scene without swapping faces.\n\n"
         )
 
+    era_ctx = _korean_era_context(era_year)
+    pose_line = f"Character emotional pose: {acting_direction}. " if acting_direction else ""
     full_prompt = (
         f"{binding_header}"
-        f"Scene description: {prompt_en}. "
-        f"Visual style: {style_desc}. Cinematic framing, natural Korean historical authenticity, no text, no captions, no watermark."
+        f"[AUTHENTIC SOUTH KOREAN HISTORICAL BACKGROUND ({era_year})]\n{era_ctx}\n"
+        f"Scene description: {prompt_en}. {pose_line}"
+        f"Visual style: {style_desc}. Cinematic framing, strictly authentic South Korean historical setting (never Japanese or Chinese), no text, no captions, no watermark."
     )
     input_parts.append({"type": "text", "text": full_prompt})
 
@@ -293,9 +319,14 @@ def generate_scene_video_i2v(
     aspect_ratio: str = "16:9",
     resolution: str = "1080p",
     output_mp4_path: str = "",
+    acting_direction: str = "",
+    acting_prompt_en: str = "",
+    acting_style: str = "silent_emotion",
+    dialogue_line: str = "",
 ) -> str:
     """
-    gemini-omni-1.2-flash (First-Frame-to-Video)를 사용해 씬 이미지를 자연스러운 시네마틱 영상으로 변환합니다.
+    gemini-omni-1.2-flash (First-Frame-to-Video)를 사용해 씬 이미지의 캐릭터가
+    시나리오 연기 지시(무성 감정 연기 / 현장음 연기 / 포인트 대사 립싱크)대로 실제 연기하는 영상을 생성합니다.
     """
     client = _get_client(timeout_sec=600)
 
@@ -320,10 +351,28 @@ def generate_scene_video_i2v(
     }
     motion_phrase = motion_map.get(camera_motion, "subtle poetic documentary camera movement")
 
+    acting_core = (acting_prompt_en or acting_direction or "natural heartfelt emotional acting with genuine micro-expressions and subtle body movement").strip()
+    if acting_style == "dialogue_lip" and dialogue_line.strip():
+        audio_acting_note = (
+            f"The character looks warmly and naturally speaks in Korean: \"{dialogue_line.strip()}\" "
+            f"with accurate natural lip-sync, heartfelt vocal emotion, and quiet warm room ambiance."
+        )
+    elif acting_style == "ambient_sound":
+        audio_acting_note = (
+            "Generate realistic subtle Korean period ambient foley sound matching the scene "
+            "(such as gentle rain, distant vintage train whistle, rustling wind, warm quiet family laughter) without music."
+        )
+    else:
+        audio_acting_note = (
+            "Perform a silent, deeply expressive cinematic documentary acting take suitable for voiceover narration, "
+            "focusing on natural eye expressions, gentle gestures, and authentic atmosphere."
+        )
+
     video_prompt = (
-        f"Use this image as the starting frame. {prompt_en}. "
-        f"Apply {motion_phrase}, subtle natural breathing and blinking, gentle atmospheric wind or light dust particles. "
-        f"Keep the protagonist face completely stable and recognizable without morphing."
+        f"Use this image as the starting frame. Scene context: {prompt_en}. "
+        f"CHARACTER ACTING PERFORMANCE: {acting_core}. {audio_acting_note} "
+        f"Camera movement: {motion_phrase}. "
+        f"Strictly preserve every character's exact facial identity and age from the starting frame without morphing or distortion."
     )
 
     interaction = client.interactions.create(

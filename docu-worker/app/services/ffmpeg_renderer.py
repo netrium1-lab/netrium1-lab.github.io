@@ -165,6 +165,7 @@ def normalize_video_clip(
     duration_sec: float,
     output_mp4: str,
     is_shorts: bool = False,
+    keep_audio: bool = False,
 ) -> str:
     """AI 생성 영상 클립(I2V)을 본편(16:9) 또는 숏츠(9:16 인물 중심 크롭) 규격으로 정규화합니다."""
     w, h = (1080, 1920) if is_shorts else (1920, 1080)
@@ -176,14 +177,19 @@ def normalize_video_clip(
     else:
         vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,format=yuv420p"
 
-    _run_ffmpeg([
+    cmd = [
         "ffmpeg", "-y",
         "-i", input_mp4,
         "-t", f"{duration_sec:.2f}",
         "-vf", vf,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-        "-an", output_mp4,
-    ])
+    ]
+    if keep_audio:
+        cmd += ["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
+    else:
+        cmd += ["-an"]
+    cmd.append(output_mp4)
+    _run_ffmpeg(cmd)
     return output_mp4
 
 
@@ -228,7 +234,10 @@ def assemble_documentary_mp4(
         has_video = download_or_decode_to_file(sc.get("videoClipUrl", ""), raw_vid_path)
         has_image = download_or_decode_to_file(sc.get("imageUrl", ""), img_path)
 
-        # AI 모션(I2V) 지정 씬이고 아직 클립이 없으면 gemini-omni-1.2-flash 호출
+        acting_style = sc.get("actingStyle") or "silent_emotion"
+        keep_native_audio = acting_style in ("ambient_sound", "dialogue_lip")
+
+        # AI 모션(I2V) 지정 씬이고 아직 클립이 없으면 gemini-omni-1.2-flash 호출 (실제 연기 지시 전달)
         if not has_video and has_image and sc.get("motionMode") == "ai_i2v" and i2v_generator is not None:
             try:
                 i2v_generator(
@@ -238,13 +247,17 @@ def assemble_documentary_mp4(
                     duration_sec=int(round(dur)),
                     aspect_ratio="9:16" if is_shorts else "16:9",
                     output_mp4_path=raw_vid_path,
+                    acting_direction=sc.get("actingDirection", ""),
+                    acting_prompt_en=sc.get("actingPromptEn", ""),
+                    acting_style=acting_style,
+                    dialogue_line=sc.get("dialogueLine", ""),
                 )
                 has_video = os.path.exists(raw_vid_path)
             except Exception:
                 has_video = False
 
         if has_video:
-            normalize_video_clip(raw_vid_path, dur, norm_vid_path, is_shorts=is_shorts)
+            normalize_video_clip(raw_vid_path, dur, norm_vid_path, is_shorts=is_shorts, keep_audio=keep_native_audio)
         elif has_image:
             make_ken_burns_clip(
                 img_path,
@@ -262,11 +275,39 @@ def assemble_documentary_mp4(
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", norm_vid_path,
             ])
 
-        # 오디오 합성 (나레이션 없으면 무음 트랙 삽입해 concat 안정성 확보)
-        if has_audio:
+        # 오디오 합성 (현장음/대사 연기 씬은 I2V 원음과 나레이션 자연 믹싱)
+        if has_video and keep_native_audio and acting_style == "dialogue_lip":
+            # 포인트 직접 대사 씬: 캐릭터 원음 대사 우선 (오디오 스트림 없을 때만 나레이션 폴백)
+            try:
+                _run_ffmpeg([
+                    "ffmpeg", "-y",
+                    "-i", norm_vid_path,
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                    muxed_path,
+                ])
+            except Exception:
+                if has_audio:
+                    _run_ffmpeg(["ffmpeg", "-y", "-i", norm_vid_path, "-i", audio_path, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest", muxed_path])
+                else:
+                    _run_ffmpeg(["ffmpeg", "-y", "-i", norm_vid_path, "-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=r=48000:cl=stereo", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", muxed_path])
+        elif has_video and keep_native_audio and has_audio:
+            # 현장음 포함 연기 씬: 현장음 28% + 나레이션 100% 믹싱
+            try:
+                _run_ffmpeg([
+                    "ffmpeg", "-y",
+                    "-i", norm_vid_path, "-i", audio_path,
+                    "-filter_complex", "[0:a]volume=0.28[amb];[1:a]volume=1.0[nar];[amb][nar]amix=inputs=2:duration=shortest:dropout_transition=1[aout]",
+                    "-map", "0:v:0", "-map", "[aout]",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                    "-shortest", muxed_path,
+                ])
+            except Exception:
+                _run_ffmpeg(["ffmpeg", "-y", "-i", norm_vid_path, "-i", audio_path, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest", muxed_path])
+        elif has_audio:
             _run_ffmpeg([
                 "ffmpeg", "-y",
                 "-i", norm_vid_path, "-i", audio_path,
+                "-map", "0:v:0", "-map", "1:a:0",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                 "-shortest", muxed_path,
             ])
@@ -275,6 +316,7 @@ def assemble_documentary_mp4(
                 "ffmpeg", "-y",
                 "-i", norm_vid_path,
                 "-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=r=48000:cl=stereo",
+                "-map", "0:v:0", "-map", "1:a:0",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
                 "-shortest", muxed_path,
             ])
