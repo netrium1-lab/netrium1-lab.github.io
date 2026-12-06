@@ -6,3 +6,9 @@ Desktop.ini
 # 에디터 및 로그
 *.log
 .vscode/
+
+# 백엔드 워커 비밀키 및 파이썬 캐시
+docu-worker/.env
+docu-worker/.venv/
+__pycache__/
+*.pyc

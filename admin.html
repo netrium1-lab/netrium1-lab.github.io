@@ -2433,13 +2433,17 @@
             <span class="subnav-icon">🏛️</span>
             <span>4-3. VIP 가문 온라인 전시관</span>
           </button>
+          <button type="button" class="subnav-link" id="sideSub_memoir_docu" onclick="selectMemoirFromSidebar('docu')">
+            <span class="subnav-icon">🎬</span>
+            <span>4-4. 일대기 다큐 스튜디오</span>
+          </button>
           <button type="button" class="subnav-link" id="sideSub_memoir_cost" onclick="selectMemoirFromSidebar('cost')">
             <span class="subnav-icon">📊</span>
-            <span>4-4. 원가·마진 &amp; 실무 가이드</span>
+            <span>4-5. 원가·마진 &amp; 실무 가이드</span>
           </button>
           <button type="button" class="subnav-link" id="sideSub_memoir_banner" onclick="selectMemoirFromSidebar('banner')">
             <span class="subnav-icon">📢</span>
-            <span>4-5. 메인 CTA 배너 설정</span>
+            <span>4-6. 메인 CTA 배너 설정</span>
           </button>
         </div>
 
@@ -3332,6 +3336,9 @@
                 <a href="coach-memoir.html" target="_blank" class="btn-save-setting" style="background: #eef4ef; color: #1e3d2f; border: 1.5px solid #bfd3c3; text-decoration: none; font-weight: 800;" title="현장 방문 코치가 사용하는 구술 녹취 & AI 초안 앱">
                   <span>📱</span> 코치 글쓰기 앱 ↗
                 </a>
+                <button type="button" class="btn-save-setting" onclick="selectMemoirFromSidebar('docu')" style="background: linear-gradient(135deg, #14281f 0%, #234d3b 100%); color: #f6e7c1; border: 1.2px solid #c9a24b; font-weight: 850;" title="완성 자서전을 3~5분 일대기 다큐드라마 및 숏츠로 제작">
+                  <span>🎬</span> 일대기 다큐 스튜디오 ➔
+                </button>
               </div>
             </div>
 
@@ -3553,6 +3560,187 @@
             </table>
           </div>
         </div>
+        </div>
+
+        <!-- 4-4. 🎬 일대기 다큐드라마 제작 스튜디오 통합 관제 (좌측 4-4 메뉴 선택 시 단독 표시) -->
+        <div id="memoirSubPanel_docu" style="display: none;">
+          <div class="panel-card" id="docuStudioAdminSection" style="margin-top: 0; border: 1.8px solid rgba(194, 155, 56, 0.55); border-top: 4px solid #14281f; background: linear-gradient(180deg, rgba(20, 40, 31, 0.05) 0%, var(--bg-card) 140px);">
+            <div class="panel-header" style="flex-wrap: wrap; gap: 12px;">
+              <div class="panel-title-wrap">
+                <span class="panel-icon" style="background: #14281f; color: #f6e7c1;">🎬</span>
+                <div>
+                  <div style="display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; background: #14281f; color: #f6e7c1; font-size: 0.72rem; font-weight: 850; margin-bottom: 4px;">
+                    3~5분 본편 다큐 · 1분~1분30초 숏츠 · CapCut 원클릭 연동 · 코치 카톡 배정
+                  </div>
+                  <h2 class="panel-title" style="margin: 0;">4-4. 일대기 다큐드라마 제작 스튜디오 통합 관제</h2>
+                  <p style="color: var(--text-muted); font-size: 0.85rem; margin: 5px 0 0; line-height: 1.55;">
+                    완성된 자서전 원고를 바탕으로 <strong>① AI 시나리오 대본 → ② 주인공 얼굴 참조·연령별 일관성 이미지 → ③ 영상·나레이션 → ④ CapCut 마감 &amp; 숏츠 → ⑤ VIP 전시관 게시</strong>까지 전담 코치에게 카톡으로 배정하고 관리합니다.
+                  </p>
+                </div>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                <button type="button" class="btn-save-setting" onclick="openDocuProjectModal()" style="background: linear-gradient(135deg, #14281f 0%, #234d3b 100%); color: #f6e7c1; border: 1.2px solid #c9a24b; font-weight: 850;">
+                  <span>➕</span> 자서전으로 새 다큐 만들기
+                </button>
+                <a href="coach-docu.html?mode=admin" target="_blank" class="btn-save-setting" style="background: #fef9e7; color: #7a5912; border: 1.2px solid #c9a24b; font-weight: 800; text-decoration: none;">
+                  <span>🎬</span> 코치 스튜디오 바로 열기 ↗
+                </a>
+                <button type="button" class="btn-save-setting" onclick="syncDocuProjectsFromCloud(true)" style="background: #ffffff; color: var(--text-main); border: 1.5px solid var(--border-color);">
+                  <span>☁️</span> 클라우드 동기화
+                </button>
+              </div>
+            </div>
+
+            <!-- 5단계 KPI 필터 바 -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0 14px;">
+              <div class="kpi-filter-card" onclick="filterDocuProjects('all')" style="border-left: 4px solid #14281f; cursor: pointer;">
+                <div style="font-size: 0.78rem; color: var(--text-muted); font-weight: 750;">전체 다큐 프로젝트</div>
+                <div style="font-size: 1.45rem; font-weight: 900; color: #14281f; margin-top: 3px;" id="statDocuTotal">0건</div>
+              </div>
+              <div class="kpi-filter-card" onclick="filterDocuProjects('script')" style="border-left: 4px solid #0284c7; cursor: pointer;">
+                <div style="font-size: 0.78rem; color: var(--text-muted); font-weight: 750;">① 시나리오 대본</div>
+                <div style="font-size: 1.45rem; font-weight: 900; color: #0284c7; margin-top: 3px;" id="statDocuScript">0건</div>
+              </div>
+              <div class="kpi-filter-card" onclick="filterDocuProjects('production')" style="border-left: 4px solid #7c3aed; cursor: pointer;">
+                <div style="font-size: 0.78rem; color: var(--text-muted); font-weight: 750;">②③ 이미지·영상 제작</div>
+                <div style="font-size: 1.45rem; font-weight: 900; color: #7c3aed; margin-top: 3px;" id="statDocuProduction">0건</div>
+              </div>
+              <div class="kpi-filter-card" onclick="filterDocuProjects('review')" style="border-left: 4px solid #d97706; cursor: pointer;">
+                <div style="font-size: 0.78rem; color: var(--text-muted); font-weight: 750;">④ 캡컷·숏츠/검수</div>
+                <div style="font-size: 1.45rem; font-weight: 900; color: #d97706; margin-top: 3px;" id="statDocuReview">0건</div>
+              </div>
+              <div class="kpi-filter-card" onclick="filterDocuProjects('published')" style="border-left: 4px solid #059669; cursor: pointer;">
+                <div style="font-size: 0.78rem; color: var(--text-muted); font-weight: 750;">⑤ 전시관 게시 완료</div>
+                <div style="font-size: 1.45rem; font-weight: 900; color: #059669; margin-top: 3px;" id="statDocuPublished">0건</div>
+              </div>
+            </div>
+
+            <!-- AI·영상 렌더링 백엔드 워커 연결 설정 바 -->
+            <details style="background: #f8fafc; border: 1.2px solid #cbd5e1; border-radius: 12px; padding: 11px 14px; margin-bottom: 14px;">
+              <summary style="cursor: pointer; font-weight: 850; font-size: 0.84rem; color: #14281f; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                <span>⚙️ AI · FFmpeg 영상 렌더링 백엔드 워커 연결 설정 (Google Cloud Run 선택 연동)</span>
+                <span id="docuWorkerStatusBadge" style="padding: 3px 10px; border-radius: 999px; font-size: 0.73rem; font-weight: 850; background: #fefce8; color: #854d0e;">🟡 브라우저 직결 모드</span>
+              </summary>
+              <div style="margin-top: 12px; display: grid; grid-template-columns: 1.6fr 1fr auto; gap: 8px; align-items: end;">
+                <div>
+                  <label style="display: block; font-size: 0.74rem; font-weight: 800; color: #475569; margin-bottom: 4px;">Cloud Run 워커 엔드포인트 URL (미입력 시 브라우저 직결 Gemini API + CapCut ZIP 모드로 동작)</label>
+                  <input type="url" id="docuWorkerEndpointInput" class="setting-input" placeholder="예: https://yebaek-docu-worker-xxxx-du.a.run.app" style="font-size: 0.82rem;" />
+                </div>
+                <div>
+                  <label style="display: block; font-size: 0.74rem; font-weight: 800; color: #475569; margin-bottom: 4px;">워커 관리자 인증 키 (선택)</label>
+                  <input type="password" id="docuWorkerApiKeyInput" class="setting-input" placeholder="선택 입력" style="font-size: 0.82rem;" />
+                </div>
+                <button type="button" onclick="saveDocuWorkerSettings()" class="btn-save-setting" style="background: #14281f; color: #f6e7c1; font-weight: 850; padding: 9px 14px;">
+                  💾 연결 저장
+                </button>
+              </div>
+              <p style="font-size: 0.75rem; color: #64748b; margin: 8px 0 0;">
+                ※ 워커 소스 코드는 프로젝트의 <code>docu-worker/</code> 폴더에 준비되어 있습니다. Cloud Run에 배포 후 URL을 입력하면 Veo/Kling 영상화·ElevenLabs 어르신 보이스 클로닝·서버 FFmpeg 1080p 렌더링이 자동 활성화됩니다.
+              </p>
+            </details>
+
+            <!-- 다큐 프로젝트 테이블 -->
+            <div class="admin-table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th style="width: 260px;">다큐 프로젝트 / 주인공</th>
+                    <th>진행 단계 &amp; 씬·숏츠 현황</th>
+                    <th style="width: 145px;">배정 공인 코치</th>
+                    <th style="width: 95px;">최근 수정</th>
+                    <th style="width: 310px; text-align: center;">스튜디오 · 카톡 발송 · 전시관 게시</th>
+                  </tr>
+                </thead>
+                <tbody id="docuProjectsTableBody">
+                  <!-- admin-docu.js 동적 렌더링 -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 일대기 다큐 프로젝트 신규 생성 / 코치 배정 모달 -->
+          <div class="cms-modal-overlay" id="docuProjectModal" style="display: none; z-index: 9998;" onclick="if(event.target === this) closeDocuProjectModal()">
+            <div class="cms-modal-card" style="max-width: 680px; width: 95%; max-height: 90vh; overflow-y: auto; padding: 24px 26px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid var(--border-color); padding-bottom: 12px; margin-bottom: 16px;">
+                <h3 id="docuModalHeading" style="font-family: 'Noto Serif KR', serif; font-size: 1.15rem; font-weight: 900; color: #14281f; margin: 0;">🎬 새 일대기 다큐드라마 프로젝트 생성</h3>
+                <button type="button" onclick="closeDocuProjectModal()" style="border: none; background: transparent; font-size: 1.35rem; cursor: pointer; color: #64748b;">✕</button>
+              </div>
+              <form onsubmit="handleDocuProjectSubmit(event)" style="display: flex; flex-direction: column; gap: 12px;">
+                <input type="hidden" id="dmEditId" />
+                <div>
+                  <label style="display: block; font-size: 0.8rem; font-weight: 850; color: #14281f; margin-bottom: 5px;">📖 1. 완성된 자서전 프로젝트 불러오기 (5챕터 원문 자동 연동)</label>
+                  <select id="dmMemoirSelect" class="setting-input" onchange="handleDocuMemoirPick(this.value)"></select>
+                </div>
+                <div>
+                  <label style="display: block; font-size: 0.8rem; font-weight: 850; color: #14281f; margin-bottom: 5px;">🎬 2. 다큐드라마 작품 제목 *</label>
+                  <input type="text" id="dmTitle" class="setting-input" placeholder="예: 경주 김씨 해송 가문 — 김정호 옹 일대기 다큐드라마" required />
+                </div>
+                <div style="display: grid; grid-template-columns: 1.4fr 0.8fr 0.9fr 0.8fr; gap: 8px;">
+                  <div>
+                    <label style="display: block; font-size: 0.77rem; font-weight: 800; margin-bottom: 4px;">주인공 성함 *</label>
+                    <input type="text" id="dmProtagonistName" class="setting-input" placeholder="예: 김정호 옹" required />
+                  </div>
+                  <div>
+                    <label style="display: block; font-size: 0.77rem; font-weight: 800; margin-bottom: 4px;">성별</label>
+                    <select id="dmProtagonistGender" class="setting-input">
+                      <option value="female">여성</option>
+                      <option value="male">남성</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display: block; font-size: 0.77rem; font-weight: 800; margin-bottom: 4px;">출생연도</label>
+                    <input type="number" id="dmBirthYear" class="setting-input" value="1946" min="1910" max="2005" />
+                  </div>
+                  <div>
+                    <label style="display: block; font-size: 0.77rem; font-weight: 800; margin-bottom: 4px;">현재 연세</label>
+                    <input type="number" id="dmCurrentAge" class="setting-input" value="80" min="30" max="115" />
+                  </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+                  <div>
+                    <label style="display: block; font-size: 0.77rem; font-weight: 800; margin-bottom: 4px;">⏱️ 본편 목표 길이</label>
+                    <select id="dmTargetDuration" class="setting-input">
+                      <option value="180">3분 (약 20~24씬)</option>
+                      <option value="240" selected>4분 (약 26~30씬 · 추천)</option>
+                      <option value="300">5분 (약 32~36씬)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display: block; font-size: 0.77rem; font-weight: 800; margin-bottom: 4px;">🎨 기본 화풍 프리셋</label>
+                    <select id="dmVisualStyle" class="setting-input">
+                      <option value="korean_cinematic_film">한국 시네마틱 다큐 실사</option>
+                      <option value="warm_analog_film">따뜻한 아날로그 필름 감성</option>
+                      <option value="watercolor_editorial">수채화 감성 일러스트</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display: block; font-size: 0.77rem; font-weight: 800; margin-bottom: 4px;">🎙️ 나레이션 음성</label>
+                    <select id="dmVoiceMode" class="setting-input">
+                      <option value="standard_female">전문 여성 성우 AI</option>
+                      <option value="standard_male">전문 남성 성우 AI</option>
+                      <option value="cloned_elder">VIP 어르신 실제 육성 클로닝</option>
+                    </select>
+                  </div>
+                </div>
+                <div style="background: #f0fdf4; border: 1.2px solid #bbf7d0; border-radius: 10px; padding: 12px;">
+                  <label style="display: block; font-size: 0.8rem; font-weight: 850; color: #166534; margin-bottom: 6px;">👤 3. 전담 제작 코치 배정 (등록된 공인 코치 명단 · 카톡 발송 대상)</label>
+                  <select id="dmCoachSelect" class="setting-input" onchange="handleDocuCoachPick(this.value)" style="margin-bottom: 8px;"></select>
+                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                    <input type="text" id="dmCoachCustomName" class="setting-input" placeholder="담당 코치 성함" />
+                    <input type="text" id="dmCoachCustomPhone" class="setting-input" placeholder="코치 휴대전화 (010-0000-0000)" />
+                  </div>
+                </div>
+                <div>
+                  <label style="display: block; font-size: 0.8rem; font-weight: 850; color: #14281f; margin-bottom: 5px;">🏛️ 4. 완성 후 게시할 VIP 온라인 전시관 연결</label>
+                  <select id="dmHeritageSelect" class="setting-input"></select>
+                </div>
+                <div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border-color);">
+                  <button type="button" onclick="closeDocuProjectModal()" class="btn-save-setting" style="background: #f1f5f9; color: #334155;">취소</button>
+                  <button type="submit" class="btn-save-setting" style="background: linear-gradient(135deg, #14281f 0%, #234d3b 100%); color: #f6e7c1; border: 1.2px solid #c9a24b; font-weight: 850;">💾 다큐 프로젝트 저장 &amp; 코치 배정</button>
+                </div>
+              </form>
+            </div>
+          </div>
         </div>
 
         <!-- 4-4. 📊 상품별 제작 원가 · 외주비 · 마진 시뮬레이터 & 실무 가이드 (좌측 4-4 메뉴 선택 시 단독 표시) -->
@@ -19120,8 +19308,9 @@ ${coachAppUrl}
         projects: { panel: 'memoirSubPanel_projects', btn: 'sideSub_memoir_projects', label: '<span>✍️</span> 04. 디지털 자서전 · 4-1 출판 프로젝트 &amp; AI윤문' },
         webbooks: { panel: 'memoirSubPanel_webbooks', btn: 'sideSub_memoir_webbooks', label: '<span>📱</span> 04. 디지털 자서전 · 4-2 모바일 웹북 · 오디오 · QR' },
         heritage: { panel: 'memoirSubPanel_heritage', btn: 'sideSub_memoir_heritage', label: '<span>🏛️</span> 04. 디지털 자서전 · 4-3 VIP 가문 온라인 전시관' },
-        cost: { panel: 'memoirSubPanel_cost', btn: 'sideSub_memoir_cost', label: '<span>📊</span> 04. 디지털 자서전 · 4-4 원가·마진 &amp; 실무 가이드' },
-        banner: { panel: 'memoirSubPanel_banner', btn: 'sideSub_memoir_banner', label: '<span>📢</span> 04. 디지털 자서전 · 4-5 메인 CTA 배너 설정' }
+        docu: { panel: 'memoirSubPanel_docu', btn: 'sideSub_memoir_docu', label: '<span>🎬</span> 04. 디지털 자서전 · 4-4 일대기 다큐 스튜디오' },
+        cost: { panel: 'memoirSubPanel_cost', btn: 'sideSub_memoir_cost', label: '<span>📊</span> 04. 디지털 자서전 · 4-5 원가·마진 &amp; 실무 가이드' },
+        banner: { panel: 'memoirSubPanel_banner', btn: 'sideSub_memoir_banner', label: '<span>📢</span> 04. 디지털 자서전 · 4-6 메인 CTA 배너 설정' }
       };
       if (!panelMap[normalized]) normalized = 'projects';
       currentMemoirSubTab = normalized;
@@ -19148,6 +19337,8 @@ ${coachAppUrl}
         if (typeof renderPublishedMemoirsTable === 'function') renderPublishedMemoirsTable();
       } else if (normalized === 'heritage') {
         if (typeof renderHeritageExhibitionsTable === 'function') renderHeritageExhibitionsTable();
+      } else if (normalized === 'docu') {
+        if (typeof renderDocuStudioDashboard === 'function') renderDocuStudioDashboard();
       } else if (normalized === 'cost') {
         if (typeof renderMemoirCostSimulator === 'function') renderMemoirCostSimulator();
       } else if (normalized === 'banner') {
@@ -22496,5 +22687,7 @@ ${coachAppUrl}
   </script>
   <!-- 🏛️ VIP 가문 전시관 · 클라우드 오디오/SVG QR · 원가/마진 시뮬레이터 확장 모듈 -->
   <script src="admin-heritage.js"></script>
+  <!-- 🎬 일대기 다큐드라마 스튜디오 통합 관제 · 코치 카톡 배정 · 전시관 발행 모듈 -->
+  <script src="admin-docu.js"></script>
 </body>
 </html>

@@ -158,6 +158,10 @@
       const trackCnt = (item.audiobookTracks || []).length;
       const treeCnt = (item.familyTree || []).length;
       const hasDocu = !!(item.documentary && item.documentary.videoUrl);
+      const hasShorts = !!(item.documentary && item.documentary.shortsUrl);
+      const docuStatusText = hasDocu && hasShorts
+        ? '🎬 다큐 + 📱 숏츠 연결됨'
+        : hasDocu ? '🎬 다큐 연결됨' : hasShorts ? '📱 숏츠 연결됨' : '🎬 다큐 미등록';
       const lockBadge = item.accessPassword
         ? '<span style="background:#fef2f2;color:#b91c1c;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:800;">🔒 가족 비밀번호</span>'
         : '<span style="background:#ecfdf5;color:#047857;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:800;">🌐 링크 전용 공개</span>';
@@ -172,7 +176,7 @@
           <td>
             <div style="font-family:'Noto Serif KR',serif; font-weight:700; color:#1e4d35; font-size:0.88rem;">“${esc(item.motto || '')}”</div>
             <div style="font-size:0.76rem; color:#64748b; margin-top:4px;">
-              🌳 가계도 ${treeCnt}명 · 🎞️ 도록 ${galleryCnt}점 · 🎧 오디오 ${trackCnt}트랙 · ${hasDocu ? '🎬 다큐 연결됨' : '🎬 다큐 미등록'}
+              🌳 가계도 ${treeCnt}명 · 🎞️ 도록 ${galleryCnt}점 · 🎧 오디오 ${trackCnt}트랙 · ${docuStatusText}
             </div>
           </td>
           <td style="text-align:center;">${lockBadge}</td>

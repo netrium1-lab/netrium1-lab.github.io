@@ -1157,7 +1157,11 @@
       <div class="cinema-card">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap;">
           <span style="font-size: 0.74rem; font-weight: 800; color: var(--gold-light); letter-spacing: 1px;">🎬 VIP ORAL DOCUMENTARY</span>
-          <span id="docuDurationPill" style="font-size: 0.76rem; background: rgba(201,162,75,0.2); color: #f7e4ad; padding: 3px 10px; border-radius: 999px; font-weight: 800;">06:20</span>
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <button type="button" id="docuModeBtnFull" onclick="switchHeritageDocuMode('full')" style="font-size: 0.74rem; background: var(--gold-main); color: #102018; border: none; padding: 4px 10px; border-radius: 999px; font-weight: 850; cursor: pointer;">🎬 본편 다큐</button>
+            <button type="button" id="docuModeBtnShorts" onclick="switchHeritageDocuMode('shorts')" style="font-size: 0.74rem; background: rgba(255,255,255,0.12); color: #f7e4ad; border: 1px solid rgba(201,162,75,0.45); padding: 4px 10px; border-radius: 999px; font-weight: 800; cursor: pointer;">📱 1분 숏츠</button>
+            <span id="docuDurationPill" style="font-size: 0.76rem; background: rgba(201,162,75,0.2); color: #f7e4ad; padding: 3px 10px; border-radius: 999px; font-weight: 800;">06:20</span>
+          </div>
         </div>
         <h3 style="font-family: var(--serif); font-size: 1.2rem; color: #fff; margin-bottom: 8px;" id="docuTitle"></h3>
         <p style="font-size: 0.85rem; color: #b8c9bf; margin-bottom: 16px; line-height: 1.55;" id="docuSubtitle"></p>
@@ -1625,16 +1629,55 @@
       renderGallerySection((currentExhibition && currentExhibition.gallery) || []);
     }
 
-    // 4. 다큐멘터리 영상관 렌더링 (Vimeo / YouTube / Cloudflare / MP4 자동 대응)
-    function renderDocumentary(docu) {
-      document.getElementById('docuTitle').textContent = docu.title || 'VIP 구술 다큐멘터리 영상 클립';
-      document.getElementById('docuSubtitle').textContent = docu.subtitle || '';
-      document.getElementById('docuDurationPill').textContent = docu.duration || 'HD 다큐';
+    // 4. 다큐멘터리 영상관 렌더링 (본편 3~5분 16:9 + 하이라이트 숏츠 1~1.5분 9:16 전환 지원)
+    let currentHeritageDocuData = null;
+    let currentHeritageDocuMode = 'full';
+
+    function switchHeritageDocuMode(mode) {
+      currentHeritageDocuMode = (mode === 'shorts') ? 'shorts' : 'full';
+      if (currentHeritageDocuData) renderDocumentary(currentHeritageDocuData, currentHeritageDocuMode);
+    }
+
+    function renderDocumentary(docu, forcedMode) {
+      currentHeritageDocuData = docu || {};
+      const mode = forcedMode || currentHeritageDocuMode || 'full';
+      const isShorts = mode === 'shorts';
+
+      const btnFull = document.getElementById('docuModeBtnFull');
+      const btnShorts = document.getElementById('docuModeBtnShorts');
+      if (btnFull && btnShorts) {
+        btnFull.style.background = isShorts ? 'rgba(255,255,255,0.12)' : 'var(--gold-main)';
+        btnFull.style.color = isShorts ? '#f7e4ad' : '#102018';
+        btnShorts.style.background = isShorts ? 'var(--gold-main)' : 'rgba(255,255,255,0.12)';
+        btnShorts.style.color = isShorts ? '#102018' : '#f7e4ad';
+      }
+
+      document.getElementById('docuTitle').textContent = isShorts
+        ? (docu.shortsTitle || '📱 일대기 하이라이트 숏츠 (1분~1분 30초)')
+        : (docu.title || 'VIP 구술 다큐멘터리 영상 클립');
+      document.getElementById('docuSubtitle').textContent = isShorts
+        ? '가족 카카오톡·SNS 공유용으로 본편 다큐의 핵심 감동 장면을 9:16 세로형으로 압축 제작한 하이라이트 숏츠입니다.'
+        : (docu.subtitle || '');
+      document.getElementById('docuDurationPill').textContent = isShorts
+        ? (docu.shortsDuration || '01:15')
+        : (docu.duration || 'HD 다큐');
 
       const stage = document.getElementById('docuVideoStage');
-      const parsed = window.YebaekMedia.parseVideoEmbed(docu.videoUrl || '');
+      const rawVideoUrl = isShorts ? (docu.shortsUrl || '') : (docu.videoUrl || '');
+      const parsed = window.YebaekMedia.parseVideoEmbed(rawVideoUrl);
+
+      if (isShorts) {
+        stage.style.maxWidth = '310px';
+        stage.style.aspectRatio = '9 / 16';
+        stage.style.margin = '0 auto 14px';
+      } else {
+        stage.style.maxWidth = '';
+        stage.style.aspectRatio = '';
+        stage.style.margin = '';
+      }
+
       if (parsed.type === 'iframe') {
-        stage.innerHTML = `<iframe src="${esc(parsed.src)}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen title="구술 다큐멘터리 영상"></iframe>`;
+        stage.innerHTML = `<iframe src="${esc(parsed.src)}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen title="일대기 다큐멘터리 영상"></iframe>`;
       } else if (parsed.type === 'video') {
         stage.innerHTML = `<video controls playsinline poster="${esc(docu.posterImage || 'images/living-funeral-party-1.jpg')}" src="${esc(parsed.src)}"></video>`;
       } else {
@@ -1643,8 +1686,8 @@
             <img src="${esc(docu.posterImage || 'images/living-funeral-party-1.jpg')}" alt="다큐멘터리 예고 스틸컷" />
             <div class="video-demo-center">
               <button type="button" class="video-play-ring" onclick="playDocuDemoNotice()" title="다큐멘터리 안내 보기">▶</button>
-              <div style="font-family:var(--serif); font-size:1.02rem; font-weight:700; color:#fff; margin-bottom:4px;">Vimeo · Cloudflare Stream VIP 광고 없는 전용관</div>
-              <div style="font-size:0.78rem; color:#e6d9b8;">실제 VIP 가문 계약 시 촬영된 4K 다큐 영상이 이 프레임에 영구 탑재됩니다.</div>
+              <div style="font-family:var(--serif); font-size:1.02rem; font-weight:700; color:#fff; margin-bottom:4px;">${isShorts ? '📱 9:16 일대기 하이라이트 숏츠 전용관' : 'Vimeo · Cloudflare Stream VIP 광고 없는 전용관'}</div>
+              <div style="font-size:0.78rem; color:#e6d9b8;">${isShorts ? '일대기 다큐 스튜디오에서 생성한 1분~1분 30초 숏츠가 이 프레임에 자동 탑재됩니다.' : '실제 VIP 가문 계약 시 제작된 3~5분 일대기 다큐가 이 프레임에 영구 탑재됩니다.'}</div>
             </div>
           </div>
         `;
