@@ -289,6 +289,35 @@
       position: absolute; bottom: 8px; right: 8px; color: #fff;
       font-size: 0.68rem; font-weight: 850; padding: 2px 8px; border-radius: 999px;
     }
+    .story-cast-mini-badge {
+      background: rgba(194, 155, 56, 0.94); color: #14281f;
+      font-size: 0.66rem; font-weight: 900; padding: 2px 7px; border-radius: 999px;
+    }
+
+    /* 2-2 등장인물(가족·조연) 등록 카드 & 씬별 참조 칩 */
+    .cast-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 12px; margin-top: 12px;
+    }
+    .cast-card {
+      background: #fff; border: 1.4px solid #d7dee3; border-radius: 12px; padding: 11px 12px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+    }
+    .cast-avatar-box {
+      width: 78px; height: 96px; flex-shrink: 0; border-radius: 10px;
+      border: 1.5px dashed #c29b38; background: #f8fafc; overflow: hidden;
+      display: flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .cast-avatar-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .cast-chip {
+      padding: 3px 8px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff;
+      color: #475569; font-size: 0.7rem; font-weight: 800; cursor: pointer; font-family: inherit;
+    }
+    .cast-chip.active {
+      background: #fef3c7; border-color: #c29b38; color: #78350f;
+    }
+    .cast-chip.active-prot {
+      background: #ecfdf5; border-color: #10b981; color: #065f46;
+    }
 
     /* 3단계 테이블 & 4단계 숏츠 2열 */
     .media-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
@@ -540,42 +569,68 @@
           </div>
         </section>
 
-        <!-- ==================== STEP 2: 연령별 캐릭터 일관성 이미지 ==================== -->
+        <!-- ==================== STEP 2: 주인공 연령별 + 등장인물(가족) 멀티 참조 이미지 ==================== -->
         <section class="step-section" data-step="2">
-          <!-- 상단: 주인공 원본 사진 + 연령별 5종 기준 캐릭터 시트 -->
+          <!-- API 진단 / 오류 안내 배너 -->
+          <div id="step2ErrorBanner" style="display:none; background:#fef2f2; border:1.5px solid #fca5a5; color:#991b1b; border-radius:12px; padding:12px 15px; margin-bottom:14px; font-size:0.83rem; line-height:1.55;"></div>
+
+          <div id="step2ProgressBar" style="display:none; background:#fef9e7; border:1.5px solid #e6cf8b; border-radius:12px; padding:11px 15px; margin-bottom:14px; font-weight:850; color:#854d0e; font-size:0.85rem;">
+            <span id="step2ProgressText">이미지 생성 중...</span>
+          </div>
+
+          <!-- 2-1. 주인공 원본 사진 + 연령별 5종 기준 캐릭터 시트 -->
           <div class="card card-gold">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
               <div>
-                <h2 class="card-title">👤 2-1. 주인공 사진 참조 · 연령별 5종 기준 캐릭터 시트 (얼굴 일관성 핵심)</h2>
-                <p class="card-desc">주인공 어르신의 사진을 등록한 뒤 <strong>유년·청년·중년·장년·현재 5개 연령대 기준 얼굴</strong>을 먼저 확정합니다. 실제 옛 시절 사진이 있다면 해당 연령대에 직접 등록할 수 있습니다.</p>
+                <h2 class="card-title">👤 2-1. 주인공 사진 참조 · 연령별 5종 기준 캐릭터 시트 (주인공 전용)</h2>
+                <p class="card-desc">주인공 어르신의 원본 사진을 올리면 AI가 그 얼굴의 눈매·윤곽·인상을 그대로 참조하여 <strong>유년·청년·중년·장년·현재 5개 연령대 인물</strong>을 생성합니다. 실제 옛 사진이 있는 연령대는 직접 올릴 수도 있습니다.</p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <label class="btn btn-outline" style="cursor:pointer;">
                   📸 주인공 원본 사진 등록
                   <input type="file" accept="image/*" multiple style="display:none;" onchange="DocuApp.handleSourcePhotoUpload(event)" />
                 </label>
-                <button type="button" class="btn btn-primary" onclick="DocuApp.generateAgeAnchorSheet()">✨ 연령별 5종 기준 얼굴 자동 생성</button>
+                <button type="button" class="btn btn-primary" onclick="DocuApp.generateAgeAnchorSheet()">✨ 원본 참조 · 연령별 인물 자동 생성</button>
               </div>
             </div>
 
             <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:12px;">
-              <div style="font-size:0.74rem; font-weight:800; color:#475569; margin-bottom:8px;">📌 등록된 주인공 원본 기준 사진 (최대 4장)</div>
+              <div style="font-size:0.74rem; font-weight:800; color:#475569; margin-bottom:8px;">📌 등록된 주인공 원본 기준 사진 (최대 4장 · 새 사진 등록 시 최우선 대표 참조)</div>
               <div id="sourcePhotosGrid" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;"></div>
-            </div>
-
-            <div id="step2ProgressBar" style="display:none; background:#fef9e7; border:1.2px solid #e6cf8b; border-radius:10px; padding:10px 14px; margin-bottom:12px; font-weight:800; color:#854d0e; font-size:0.84rem;">
-              <span id="step2ProgressText">이미지 생성 중...</span>
             </div>
 
             <div class="anchors-grid" id="ageAnchorsGrid"></div>
           </div>
 
-          <!-- 하단: 씬별 스토리보드 이미지 생성 -->
+          <!-- 2-2. 등장인물(아내·아이들·부모·손주) 사진 등록 — 나이별 생성 없이 시나리오 등장 시 참조 -->
+          <div class="card card-forest" style="border-top-color:#2b5a42;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+              <div>
+                <h2 class="card-title">👨‍👩‍👧 2-2. 가족 · 등장인물 사진 등록 (아내 · 자녀 · 부모 · 손주)</h2>
+                <p class="card-desc">아내·남편·아이들 등 함께 등장하는 인물들은 <strong>연령별로 따로 만들지 않고 원본 사진 1장만 등록</strong>합니다. 시나리오에 그 인물이 등장하는 씬에서만 자동으로 함께 참조해 이미지를 생성합니다.</p>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="mini-btn" onclick="DocuApp.addSupportingCast('wife')">➕ 👩 아내</button>
+                <button type="button" class="mini-btn" onclick="DocuApp.addSupportingCast('husband')">➕ 👨 남편</button>
+                <button type="button" class="mini-btn" onclick="DocuApp.addSupportingCast('son')">➕ 👦 아들</button>
+                <button type="button" class="mini-btn" onclick="DocuApp.addSupportingCast('daughter')">➕ 👧 딸</button>
+                <button type="button" class="mini-btn" onclick="DocuApp.addSupportingCast('mother')">➕ 👵 어머니</button>
+                <button type="button" class="mini-btn" onclick="DocuApp.addSupportingCast('father')">➕ 👴 아버지</button>
+                <button type="button" class="mini-btn" onclick="DocuApp.addSupportingCast('grandchild')">➕ 🧒 손주</button>
+                <button type="button" class="mini-btn" onclick="DocuApp.addSupportingCast('custom')">➕ 🧑 기타</button>
+                <button type="button" class="btn btn-gold" style="padding:7px 12px; font-size:0.78rem;" onclick="DocuApp.autoMatchSupportingCastToScenes(true)">🔍 시나리오 등장 씬 자동 매칭</button>
+              </div>
+            </div>
+
+            <div class="cast-grid" id="supportingCastGrid"></div>
+          </div>
+
+          <!-- 2-3. 시나리오 씬별 스토리보드 멀티-캐릭터 이미지 생성 -->
           <div class="card card-forest">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
               <div>
-                <h2 class="card-title">🎨 2-2. 시나리오 씬별 스토리보드 이미지 생성</h2>
-                <p class="card-desc" style="margin-bottom:0;">각 씬의 나이대 태그에 맞춰 위에서 확정된 연령별 기준 얼굴을 참조해 이미지를 생성합니다. 마음에 들지 않는 컷만 개별 재생성하거나 어르신의 실제 옛 사진으로 교체할 수 있습니다.</p>
+                <h2 class="card-title">🎨 2-3. 시나리오 씬별 스토리보드 이미지 생성 (멀티 캐릭터 참조)</h2>
+                <p class="card-desc" style="margin-bottom:0;">각 씬마다 <strong>주인공(해당 연령대) + 체크된 가족 등장인물 사진</strong>을 동시에 참조하여 생성합니다. 각 카드에서 등장 인물을 클릭해 자유롭게 켜거나 끌 수 있습니다.</p>
               </div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                 <span id="step2QuotaInfo" style="font-size:0.76rem; font-weight:800; color:#475569; background:#f1f5f9; padding:5px 10px; border-radius:999px;">쿼터: 0/60</span>

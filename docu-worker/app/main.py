@@ -69,7 +69,9 @@ class SceneImageReq(BaseModel):
     docu_id: str
     scene_no: int
     age_stage: str
+    include_protagonist: bool = True
     anchor_image_url: str = ""
+    supporting_cast: List[Dict[str, Any]] = Field(default_factory=list)
     prompt_en: str
     visual_style: str = "korean_cinematic_film"
     aspect_ratio: str = "16:9"
@@ -156,6 +158,8 @@ def api_generate_scene_image(req: SceneImageReq, x_worker_key: Optional[str] = H
             age_stage=req.age_stage,
             visual_style=req.visual_style,
             aspect_ratio=req.aspect_ratio,
+            include_protagonist=req.include_protagonist,
+            supporting_cast=req.supporting_cast,
         )
         ext = "jpg" if "jpeg" in mime else "png"
         remote = f"docu_scenes/{req.docu_id}/scene_{req.scene_no:02d}_{uuid.uuid4().hex[:6]}.{ext}"

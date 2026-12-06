@@ -334,7 +334,14 @@
         }
       };
     }
+    if (!Array.isArray(p.supportingCast)) {
+      p.supportingCast = [];
+    }
     if (!Array.isArray(p.scenes)) p.scenes = [];
+    p.scenes.forEach(sc => {
+      if (typeof sc.includeProtagonist !== 'boolean') sc.includeProtagonist = true;
+      if (!Array.isArray(sc.supportingCastIds)) sc.supportingCastIds = [];
+    });
   }
 
   async function hydrateLinkedMemoirChapters(p) {
@@ -662,6 +669,9 @@
       }
 
       currentDocu.scenes = normalizeGeneratedScenes(generatedScenes, p);
+      if (Array.isArray(currentDocu.supportingCast) && currentDocu.supportingCast.length) {
+        autoMatchSupportingCastToScenes(false);
+      }
       currentDocu.status = 'step1_script';
       await persistCurrentDocu(true);
       renderSceneScriptCards();
@@ -832,6 +842,8 @@ ${sourceText.slice(0, 12000)}
         videoClipUrl: s.videoClipUrl || '',
         audioUrl: s.audioUrl || '',
         audioDurationSec: Number(s.audioDurationSec) || estSec,
+        includeProtagonist: s.includeProtagonist !== false,
+        supportingCastIds: Array.isArray(s.supportingCastIds) ? s.supportingCastIds : [],
         shortsSelected: isShorts,
         shortsOrder: isShorts ? (shortsSeq++) : 0
       };
@@ -975,8 +987,38 @@ ${sourceText.slice(0, 12000)}
   }
 
   // =========================================================================
-  // 4. 2단계: 주인공 사진 참조 + 연령별 5종 캐릭터 시트 & 씬별 이미지 생성
+  // 4. 2단계: 주인공 사진 참조(연령별) + 등장인물(가족·조연) 사진 참조 & 씬 이미지 생성
   // =========================================================================
+  // 업로드/원격 사진의 base64 캐시 (Firebase URL이어도 100% 실제 이미지 바이너리를 AI에 전달 보장)
+  const _photoBase64Cache = {};
+
+  const ROLE_PRESETS = {
+    wife:       { role: '아내',     icon: '👩', keywords: '아내, 집사람, 부인, 반려자, 결혼, 신부, 부부, 여사' },
+    husband:    { role: '남편',     icon: '👨', keywords: '남편, 신랑, 반려자, 결혼, 부부, 가장' },
+    son:        { role: '아들',     icon: '👦', keywords: '아들, 장남, 차남, 아이들, 자녀, 식구, 가족' },
+    daughter:   { role: '딸',       icon: '👧', keywords: '딸, 장녀, 차녀, 아이들, 자녀, 식구, 가족' },
+    mother:     { role: '어머니',   icon: '👵', keywords: '어머니, 엄마, 어미, 모친' },
+    father:     { role: '아버지',   icon: '👴', keywords: '아버지, 아빠, 부친, 선친' },
+    grandchild: { role: '손주',     icon: '🧒', keywords: '손주, 손자, 손녀, 후손' },
+    custom:     { role: '등장인물', icon: '🧑', keywords: '' }
+  };
+
+  function isDefaultDemoPhoto(url) {
+    return !url || /^images\/(showcase-|living-funeral-)/i.test(String(url).trim());
+  }
+
+  function setStep2ErrorBanner(htmlMsg) {
+    const el = document.getElementById('step2ErrorBanner');
+    if (!el) return;
+    if (!htmlMsg) {
+      el.style.display = 'none';
+      el.innerHTML = '';
+    } else {
+      el.style.display = 'block';
+      el.innerHTML = htmlMsg;
+    }
+  }
+
   function compressImageFileToDataUrl(file, maxDim) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -992,7 +1034,7 @@ ${sourceText.slice(0, 12000)}
           canvas.width = w;
           canvas.height = h;
           canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.86));
+          resolve(canvas.toDataURL('image/jpeg', 0.88));
         };
         img.onerror = reject;
         img.src = reader.result;
@@ -1002,29 +1044,130 @@ ${sourceText.slice(0, 12000)}
     });
   }
 
+  // 어떤 형태의 이미지(dataURL / Firebase Storage URL / 상대경로)든 Gemini API용 {mime_type, data}로 확실히 변환
+  async function resolveImageToBase64(urlOrData) {
+    if (!urlOrData) return null;
+    const raw = String(urlOrData).trim();
+    if (!raw) return null;
+
+    // 1. 이미 data:image/... 형식인 경우
+    if (raw.startsWith('data:image/')) {
+      const m = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/i);
+      if (m) return { mime_type: m[1], data: m[2] };
+      return null;
+    }
+
+    // 2. 방금 업로드해 둔 메모리 캐시 최우선 반환 (Firebase CORS 차단 우회)
+    if (_photoBase64Cache[raw]) {
+      return _photoBase64Cache[raw];
+    }
+
+    // 3. fetch -> Blob -> FileReader 변환 시도
+    try {
+      const res = await fetch(raw, { mode: 'cors' });
+      if (res.ok) {
+        const blob = await res.blob();
+        const dataUrl = await new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(fr.result);
+          fr.onerror = reject;
+          fr.readAsDataURL(blob);
+        });
+        const m = String(dataUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/i);
+        if (m) {
+          const parsed = { mime_type: m[1], data: m[2] };
+          _photoBase64Cache[raw] = parsed;
+          return parsed;
+        }
+      }
+    } catch (e) {}
+
+    // 4. <img crossOrigin="anonymous"> + Canvas 변환 폴백
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            const maxDim = 960;
+            let w = img.naturalWidth || img.width;
+            let h = img.naturalHeight || img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+              else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+            }
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', 0.88));
+          } catch (err) { reject(err); }
+        };
+        img.onerror = reject;
+        img.src = raw;
+      });
+      const m = String(dataUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/i);
+      if (m) {
+        const parsed = { mime_type: m[1], data: m[2] };
+        _photoBase64Cache[raw] = parsed;
+        return parsed;
+      }
+    } catch (e) {
+      console.warn('[resolveImageToBase64 Failed]', raw.slice(0, 80), e);
+    }
+    return null;
+  }
+
+  async function uploadPhotoWithCache(file, folderName, maxDim) {
+    // 항상 로컬 압축 DataURL을 먼저 추출해 AI 참조용 캐시 100% 확보
+    const localDataUrl = await compressImageFileToDataUrl(file, maxDim || 840);
+    const m = localDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/i);
+    const parsedB64 = m ? { mime_type: m[1], data: m[2] } : null;
+
+    let finalUrl = localDataUrl;
+    if (global.YebaekMedia && typeof global.YebaekMedia.uploadFileToFirebaseStorage === 'function') {
+      try {
+        const up = await global.YebaekMedia.uploadFileToFirebaseStorage(file, folderName);
+        if (up.ok && up.url) {
+          finalUrl = up.url;
+          if (parsedB64) _photoBase64Cache[finalUrl] = parsedB64;
+        }
+      } catch (e) {}
+    }
+    return { url: finalUrl, dataUrl: localDataUrl };
+  }
+
   async function handleSourcePhotoUpload(e) {
     const files = Array.from((e && e.target && e.target.files) || []);
     if (!files.length || !currentDocu) return;
 
+    // 기존에 샘플 데모 이미지가 들어가 있었다면 새 원본 사진으로 깔끔하게 교체
+    const existing = (currentDocu.characterAnchors.sourcePhotos || []).filter(u => !isDefaultDemoPhoto(u));
+
+    const addedUrls = [];
     for (const file of files.slice(0, 4)) {
-      let url = '';
-      if (global.YebaekMedia && typeof global.YebaekMedia.uploadFileToFirebaseStorage === 'function') {
-        const up = await global.YebaekMedia.uploadFileToFirebaseStorage(file, `docu_sources/${currentDocu.id}`);
-        if (up.ok && up.url) url = up.url;
-      }
-      if (!url) {
-        url = await compressImageFileToDataUrl(file, 720);
-      }
-      currentDocu.characterAnchors.sourcePhotos.push(url);
-      if (!currentDocu.characterAnchors.ages.present.imageUrl) {
-        currentDocu.characterAnchors.ages.present.imageUrl = url;
-        currentDocu.characterAnchors.ages.present.approved = true;
-        currentDocu.characterAnchors.ages.present.source = 'photo';
+      const res = await uploadPhotoWithCache(file, `docu_sources/${currentDocu.id}`, 840);
+      addedUrls.push(res.url);
+    }
+
+    // 새로 올린 주인공 사진을 맨 앞(대표 원본)으로 배치!
+    currentDocu.characterAnchors.sourcePhotos = addedUrls.concat(existing).slice(0, 4);
+
+    // '현재' 연령 슬롯도 새 대표 주인공 사진으로 자동 반영
+    if (addedUrls[0]) {
+      const pres = currentDocu.characterAnchors.ages.present;
+      if (!pres.imageUrl || isDefaultDemoPhoto(pres.imageUrl) || pres.source === 'photo') {
+        pres.imageUrl = addedUrls[0];
+        pres.approved = true;
+        pres.source = 'photo';
       }
     }
+
+    setStep2ErrorBanner('');
+    if (e && e.target) e.target.value = '';
     await persistCurrentDocu(true);
     renderStep2Images();
-    showToast(`📸 주인공 기준 사진 ${files.length}장이 등록되었습니다.`);
+    showToast(`📸 주인공 원본 사진 ${addedUrls.length}장 등록 완료! 이제 [✨ 연령별 기준 얼굴 자동 생성]을 눌러 주세요.`);
   }
 
   function removeSourcePhoto(idx) {
@@ -1037,16 +1180,11 @@ ${sourceText.slice(0, 12000)}
   async function uploadAgeAnchorPhoto(ageKey, e) {
     const file = e && e.target && e.target.files && e.target.files[0];
     if (!file || !currentDocu) return;
-    let url = '';
-    if (global.YebaekMedia && typeof global.YebaekMedia.uploadFileToFirebaseStorage === 'function') {
-      const up = await global.YebaekMedia.uploadFileToFirebaseStorage(file, `docu_anchors/${currentDocu.id}`);
-      if (up.ok && up.url) url = up.url;
-    }
-    if (!url) url = await compressImageFileToDataUrl(file, 640);
-
-    currentDocu.characterAnchors.ages[ageKey].imageUrl = url;
+    const res = await uploadPhotoWithCache(file, `docu_anchors/${currentDocu.id}`, 768);
+    currentDocu.characterAnchors.ages[ageKey].imageUrl = res.url;
     currentDocu.characterAnchors.ages[ageKey].source = 'photo';
     currentDocu.characterAnchors.ages[ageKey].approved = true;
+    if (e && e.target) e.target.value = '';
     await persistCurrentDocu(true);
     renderStep2Images();
     showToast(`✅ [${AGE_META[ageKey].label}] 실제 옛 사진으로 기준 얼굴이 설정되었습니다.`);
@@ -1060,32 +1198,223 @@ ${sourceText.slice(0, 12000)}
     renderStep2Images();
   }
 
-  // 원본 사진 기반 스타일링된 연령별 초상화 생성 (Gemini 이미지 API 또는 워커 → 폴백 스타일링 카드)
-  async function generateAgeAnchorSheet(singleAgeKey) {
+  // =========================================================================
+  // 4-B. 👨‍👩‍👧 등장인물(아내·자녀·부모·손주) 등록 및 시나리오 등장 씬 자동 매칭
+  //      (나이별 생성 없이 원본 사진 그대로 해당 씬에만 멀티 참조!)
+  // =========================================================================
+  function addSupportingCast(presetKey) {
     if (!currentDocu) return;
-    const sources = currentDocu.characterAnchors.sourcePhotos || [];
-    if (!sources.length && !confirm('주인공 원본 사진이 아직 등록되지 않았습니다.\n사진 없이 기본 한국인 캐릭터 시트를 생성할까요? (권장: 먼저 주인공 사진을 업로드하세요)')) {
+    if (!Array.isArray(currentDocu.supportingCast)) currentDocu.supportingCast = [];
+    const preset = ROLE_PRESETS[presetKey] || ROLE_PRESETS.custom;
+    const newId = 'cast_' + Date.now() + '_' + Math.floor(Math.random() * 999);
+    currentDocu.supportingCast.push({
+      id: newId,
+      roleKey: presetKey || 'custom',
+      role: preset.role,
+      icon: preset.icon,
+      name: '',
+      keywords: preset.keywords,
+      appearanceNote: '',
+      imageUrl: ''
+    });
+    persistCurrentDocu(true);
+    renderStep2Images();
+    showToast(`${preset.icon} [${preset.role}] 등장인물 카드가 추가되었습니다. 사진과 성함을 입력해 주세요.`);
+  }
+
+  function updateSupportingCastField(castId, field, value) {
+    if (!currentDocu || !Array.isArray(currentDocu.supportingCast)) return;
+    const member = currentDocu.supportingCast.find(c => c.id === castId);
+    if (!member) return;
+    member[field] = value;
+    persistCurrentDocu(true);
+    if (field === 'name' || field === 'role') {
+      renderSceneImageGridOnly();
+    }
+  }
+
+  async function uploadSupportingCastPhoto(castId, e) {
+    const file = e && e.target && e.target.files && e.target.files[0];
+    if (!file || !currentDocu) return;
+    const member = (currentDocu.supportingCast || []).find(c => c.id === castId);
+    if (!member) return;
+
+    const res = await uploadPhotoWithCache(file, `docu_cast/${currentDocu.id}`, 840);
+    member.imageUrl = res.url;
+    if (e && e.target) e.target.value = '';
+    await persistCurrentDocu(true);
+    // 사진 업로드 직후 시나리오 등장 씬 자동 매칭도 바로 수행
+    autoMatchSupportingCastToScenes(false);
+    renderStep2Images();
+    showToast(`📷 [${member.name || member.role}] 사진이 등록되고 시나리오 등장 씬과 자동 연결되었습니다!`);
+  }
+
+  function removeSupportingCast(castId) {
+    if (!currentDocu || !confirm('이 등장인물을 삭제하시겠습니까?')) return;
+    currentDocu.supportingCast = (currentDocu.supportingCast || []).filter(c => c.id !== castId);
+    (currentDocu.scenes || []).forEach(sc => {
+      sc.supportingCastIds = (sc.supportingCastIds || []).filter(id => id !== castId);
+    });
+    persistCurrentDocu(true);
+    renderStep2Images();
+  }
+
+  function autoMatchSupportingCastToScenes(showNotify) {
+    if (!currentDocu) return;
+    const cast = currentDocu.supportingCast || [];
+    const scenes = currentDocu.scenes || [];
+    if (!cast.length) {
+      if (showNotify) alert('먼저 위에서 아내·아들·딸 등 등장인물을 1명 이상 추가해 주세요.');
+      return;
+    }
+    if (!scenes.length) {
+      if (showNotify) alert('1단계에서 시나리오 대본을 먼저 생성해 주세요.');
       return;
     }
 
+    let totalLinks = 0;
+    const matchedSummary = [];
+
+    cast.forEach(member => {
+      const tokens = [];
+      if (member.name && member.name.trim()) {
+        const cleanName = member.name.trim().replace(/(여사|어르신|님|씨)$/g, '').trim();
+        tokens.push(member.name.trim());
+        if (cleanName.length >= 2) tokens.push(cleanName);
+      }
+      if (member.role && member.role.trim()) tokens.push(member.role.trim());
+      String(member.keywords || '').split(/[,，/\s]+/).forEach(k => {
+        const t = k.trim();
+        if (t.length >= 1) tokens.push(t);
+      });
+      const uniqueTokens = Array.from(new Set(tokens)).filter(Boolean);
+
+      let cnt = 0;
+      scenes.forEach(sc => {
+        if (!Array.isArray(sc.supportingCastIds)) sc.supportingCastIds = [];
+        const haystack = `${sc.actLabel || ''} ${sc.narration || ''} ${sc.subtitle || ''} ${sc.visualDesc || ''}`;
+        const hit = uniqueTokens.some(tok => haystack.includes(tok));
+        if (hit && !sc.supportingCastIds.includes(member.id)) {
+          sc.supportingCastIds.push(member.id);
+        }
+        if (sc.supportingCastIds.includes(member.id)) cnt++;
+      });
+      totalLinks += cnt;
+      matchedSummary.push(`${member.icon || '👤'} ${member.name || member.role}: ${cnt}개 씬`);
+    });
+
+    persistCurrentDocu(true);
+    renderSceneImageGridOnly();
+    if (showNotify !== false) {
+      showToast(`🔍 시나리오 자동 매칭 완료 (${matchedSummary.join(' · ')})`);
+    }
+    return totalLinks;
+  }
+
+  function toggleSceneSupportingCast(sceneIdx, castId) {
+    if (!currentDocu || !currentDocu.scenes[sceneIdx]) return;
+    const sc = currentDocu.scenes[sceneIdx];
+    if (!Array.isArray(sc.supportingCastIds)) sc.supportingCastIds = [];
+    const pos = sc.supportingCastIds.indexOf(castId);
+    if (pos >= 0) sc.supportingCastIds.splice(pos, 1);
+    else sc.supportingCastIds.push(castId);
+    persistCurrentDocu(true);
+    renderSceneImageGridOnly();
+  }
+
+  function toggleSceneProtagonist(sceneIdx) {
+    if (!currentDocu || !currentDocu.scenes[sceneIdx]) return;
+    const sc = currentDocu.scenes[sceneIdx];
+    sc.includeProtagonist = (sc.includeProtagonist === false);
+    persistCurrentDocu(true);
+    renderSceneImageGridOnly();
+  }
+
+  // =========================================================================
+  // 4-C. 주인공 원본 사진 참조 → 연령별 5종 캐릭터 시트 실제 AI 생성
+  // =========================================================================
+  async function generateAgeAnchorSheet(singleAgeKey) {
+    if (!currentDocu) return;
+    setStep2ErrorBanner('');
+
+    const sources = (currentDocu.characterAnchors.sourcePhotos || []).filter(Boolean);
+    const hasRealSource = sources.some(u => !isDefaultDemoPhoto(u));
+    if (!sources.length) {
+      alert('먼저 [📸 주인공 원본 사진 등록] 버튼으로 어르신의 정면 사진을 1장 이상 올려주세요.');
+      return;
+    }
+
+    const workerUrl = getWorkerUrl();
+    const geminiKey = getGeminiKey();
+
+    if (!workerUrl && !geminiKey) {
+      setStep2ErrorBanner(
+        `<strong>⚠️ 실제 AI 연령별 인물 생성을 위해 Google Gemini API 키가 필요합니다.</strong><br>` +
+        `좌측 하단 <strong>[⚙️ 워커 URL / Gemini 키 설정]</strong>에 Google AI Studio API 키를 등록하시면 업로드하신 주인공 원본 사진을 참조하여 유년기·청년기·중년기·장년기 인물을 실제 AI로 생성합니다.` +
+        ` <button type="button" class="mini-btn primary" style="margin-left:8px;" onclick="DocuApp.openEngineConfigModal()">🔑 API 키 지금 등록하기</button>`
+      );
+      openEngineConfigModal();
+      return;
+    }
+
+    if (!hasRealSource && !confirm('현재 기본 샘플 사진만 등록되어 있습니다.\n실제 주인공 사진을 먼저 업로드하시겠습니까? ([확인]을 누르면 샘플 사진 기준으로 계속 진행합니다)')) {
+      return;
+    }
+
+    // 일괄 생성 시: 유년·청년·중년·장년은 원본 사진 참조로 AI 연령 변환! (현재 슬롯은 실제 사진이 있으면 보존, 단일 클릭 시엔 재생성)
     const keys = singleAgeKey ? [singleAgeKey] : ['child', 'youth', 'middle', 'senior', 'present'];
     const bar = document.getElementById('step2ProgressBar');
     const barTxt = document.getElementById('step2ProgressText');
     if (bar) bar.style.display = 'block';
 
-    const workerUrl = getWorkerUrl();
-    const geminiKey = getGeminiKey();
-    const refPhoto = sources[0] || currentDocu.characterAnchors.ages.present.imageUrl || '';
+    // 주인공 원본 사진들을 모두 base64로 미리 변환 (최대 3장 멀티 참조)
+    const refItems = [];
+    for (let s = 0; s < Math.min(sources.length, 3); s++) {
+      const b64 = await resolveImageToBase64(sources[s]);
+      if (b64) {
+        refItems.push({ label: `Protagonist original reference photo ${s + 1}`, mime_type: b64.mime_type, data: b64.data, url: sources[s] });
+      }
+    }
+
+    if (!refItems.length && !workerUrl) {
+      if (bar) bar.style.display = 'none';
+      setStep2ErrorBanner(
+        `<strong>⚠️ 등록된 원본 사진을 읽을 수 없습니다 (브라우저 보안/CORS 제한).</strong><br>` +
+        `[📸 주인공 원본 사진 등록] 버튼으로 내 PC/스마트폰의 사진 파일을 다시 한 번 선택해 업로드해 주세요.`
+      );
+      return;
+    }
+
+    const p = currentDocu.protagonist;
+    const genderEn = p.gender === 'male' ? 'Korean male' : 'Korean female';
+    const birthYear = Number(p.birthYear) || 1946;
+    const styleDesc = STYLE_PROMPTS[currentDocu.settings.visualStyle] || STYLE_PROMPTS.korean_cinematic_film;
+
+    const agePrompts = {
+      child:   `De-age this exact ${genderEn} person from the reference photo(s) back to an 8-year-old child in ${birthYear + 8} South Korea. Strictly keep their authentic eye shape, eyebrow curve, nose bridge, lip shape, and recognizable facial identity as a child. Modest ${birthYear + 8} Korean childhood clothes and hairstyle.`,
+      youth:   `De-age this exact ${genderEn} person from the reference photo(s) to a vibrant 25-year-old young adult in ${birthYear + 25} South Korea. Smooth youthful skin and dark healthy hair while strictly preserving the exact same eye shape, nose, jawline, smile, and unmistakable personal likeness. Authentic ${birthYear + 25} Korean vintage hairstyle and attire.`,
+      middle:  `Depict this exact ${genderEn} person from the reference photo(s) at age 45 (middle-aged) in ${birthYear + 45} South Korea. Strictly preserve their exact facial bone structure, eyes, nose, and personal impression with subtle mature expression lines. Authentic ${birthYear + 45} Korean attire and hairstyle.`,
+      senior:  `Depict this exact ${genderEn} person from the reference photo(s) at age 65 (early senior) in ${birthYear + 65} South Korea. Strictly preserve their exact facial features and warm dignified smile, with gentle silver-grey hair accents. Modest dignified Korean senior attire.`,
+      present: `Create a clean, warm studio portrait of this exact ${genderEn} person from the reference photo(s) at their current age (${p.currentAge} years old), strictly preserving their exact face, wrinkles, hair, and warm gentle dignity.`
+    };
+
+    const errors = [];
+    let successCount = 0;
 
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
       const ageObj = currentDocu.characterAnchors.ages[k];
-      if (!singleAgeKey && ageObj.source === 'photo' && ageObj.imageUrl) {
-        continue; // 실제 옛 사진이 이미 등록된 연령대는 보존
+      // 일괄 생성 시 실제 업로드된 '현재' 사진 또는 옛 사진은 보존
+      if (!singleAgeKey && ageObj.source === 'photo' && ageObj.imageUrl && !isDefaultDemoPhoto(ageObj.imageUrl)) {
+        continue;
       }
-      if (barTxt) barTxt.textContent = `👤 [${ageObj.label}] 캐릭터 일관성 기준 얼굴 생성 중... (${i + 1}/${keys.length})`;
+
+      if (barTxt) {
+        barTxt.textContent = `👤 [${ageObj.label}] 주인공 원본 사진(${refItems.length}장) 참조 → AI 연령 변환 생성 중... (${i + 1}/${keys.length})`;
+      }
 
       let generatedUrl = '';
+      let lastErrMsg = '';
 
       // 1) Cloud Run 워커 호출
       if (workerUrl) {
@@ -1101,152 +1430,205 @@ ${sourceText.slice(0, 12000)}
               docu_id: currentDocu.id,
               age_stage: k,
               age_num: ageObj.ageNum,
-              protagonist: currentDocu.protagonist,
-              reference_photos: sources,
+              protagonist: p,
+              reference_photos: refItems.map(r => `data:${r.mime_type};base64,${r.data}`),
               visual_style: currentDocu.settings.visualStyle
             })
           });
           if (res.ok) {
             const d = await res.json();
             if (d.image_url) generatedUrl = d.image_url;
+          } else {
+            lastErrMsg = `워커 HTTP ${res.status}: ${await res.text().catch(() => '')}`;
           }
         } catch (err) {
-          console.warn('[Worker Anchor Error]', err);
+          lastErrMsg = `워커 연결 실패: ${err.message}`;
         }
       }
 
-      // 2) 브라우저 직결 Gemini 이미지 참조 생성 시도
+      // 2) 브라우저 직결 Gemini 멀티-참조 이미지 생성
       if (!generatedUrl && geminiKey) {
         try {
-          const prompt = `Create a front-facing studio character reference portrait of the SAME Korean ${currentDocu.protagonist.gender === 'male' ? 'male' : 'female'} person shown in the reference photo, accurately aged to ${ageObj.ageNum} years old (${AGE_META[k].eraHint}). Maintain identical facial bone structure, eye shape, nose bridge, and warm gentle impression. Soft neutral studio lighting, ${STYLE_PROMPTS[currentDocu.settings.visualStyle] || ''}.`;
-          generatedUrl = await callGeminiImageGen(geminiKey, prompt, refPhoto);
+          const fullPrompt =
+            `[STRICT FACE CONSISTENCY — AGE PROGRESSION / REGRESSION PORTRAIT]\n` +
+            `Use the attached ${refItems.length} reference photo(s) as the TRUE facial identity of the protagonist (${p.name}).\n` +
+            `${agePrompts[k] || agePrompts.present}\n` +
+            `Framing: clean upper-body front-facing character reference portrait, looking gently toward the camera, soft neutral warm documentary lighting, ${styleDesc}. No text, no borders, no watermark.`;
+          generatedUrl = await callGeminiImageGen(geminiKey, fullPrompt, refItems, '4:3');
         } catch (gErr) {
-          console.warn('[Gemini Direct Anchor Fallback]', gErr);
+          lastErrMsg = gErr.message || String(gErr);
+          console.warn(`[Gemini Anchor ${k} Error]`, gErr);
         }
       }
 
-      // 3) 오프라인/폴백: 원본 사진 기반 시대 톤 보정 레퍼런스 카드 생성
-      if (!generatedUrl) {
-        generatedUrl = await createStylizedFallbackImage(refPhoto, `${ageObj.label}`, `${currentDocu.protagonist.name} · 기준 얼굴 시트`, k);
+      if (generatedUrl) {
+        ageObj.imageUrl = generatedUrl;
+        ageObj.source = 'ai';
+        ageObj.approved = true;
+        currentDocu.quota.usedImageGen = (currentDocu.quota.usedImageGen || 0) + 1;
+        successCount++;
+        renderStep2Images();
+      } else {
+        errors.push(`[${ageObj.label}] ${lastErrMsg || '생성 실패'}`);
       }
-
-      ageObj.imageUrl = generatedUrl;
-      ageObj.source = 'ai';
-      ageObj.approved = true;
-      currentDocu.quota.usedImageGen = (currentDocu.quota.usedImageGen || 0) + 1;
     }
 
     if (bar) bar.style.display = 'none';
     await persistCurrentDocu(true);
     renderStep2Images();
-    showToast('✨ 주인공 얼굴 일관성 연령별 캐릭터 시트 생성이 완료되었습니다!');
+
+    if (errors.length) {
+      setStep2ErrorBanner(
+        `<strong>⚠️ 일부 연령별 AI 생성 중 오류가 발생했습니다 (${successCount}건 성공 / ${errors.length}건 실패)</strong><br>` +
+        `<div style="font-family:monospace; font-size:0.75rem; margin-top:4px; white-space:pre-line;">${esc(errors.join('\n'))}</div>` +
+        `<div style="margin-top:6px; font-size:0.78rem;">💡 <strong>해결 팁:</strong> Google AI Studio에서 발급한 유료/활성 <strong>Gemini API 키</strong>인지(이미지 생성 모델 권한 포함), 할당량(429)을 초과하지 않았는지 확인해 주세요. (Cloud Run 백엔드 워커 연결 시 가장 안정적입니다)</div>`
+      );
+      showToast(`⚠️ ${successCount}건 생성, ${errors.length}건 실패 — 상단 오류 안내를 확인해 주세요.`, 'warn');
+    } else if (successCount > 0) {
+      showToast(`✨ 주인공 원본 사진 참조 연령별 인물 ${successCount}종이 실제 AI로 생성되었습니다!`);
+    } else {
+      showToast('ℹ️ 모든 연령대에 이미 실제 사진이 등록되어 있습니다. 개별 카드의 [✨ 생성] 버튼으로 AI 재생성할 수 있습니다.');
+    }
   }
 
-  async function callGeminiImageGen(apiKey, promptText, refImgUrl) {
-    // 최신 Gemini Nano Banana 2.1 (멀티 이미지 참조 캐릭터 일관성) Interactions API
-    const inputParts = [];
-    if (refImgUrl && refImgUrl.startsWith('data:image/')) {
-      const m = refImgUrl.match(/^data:(image\/[a-z+]+);base64,(.+)$/i);
-      if (m) {
-        inputParts.push({ type: 'image', mime_type: m[1], data: m[2] });
+  // 멀티 참조 이미지 배열([{mime_type, data, label}])을 받아 최신 Gemini 이미지 모델로 실제 AI 이미지 생성
+  async function callGeminiImageGen(apiKey, promptText, refItems, aspectRatio) {
+    const ratio = aspectRatio || '16:9';
+    const validRefs = Array.isArray(refItems) ? refItems.filter(r => r && r.data && r.mime_type) : [];
+    const attemptErrors = [];
+
+    // ---- 1순위: 최신 Gemini Interactions API (gemini-nano-banana-2.1 -> gemini-3-pro-image -> gemini-3.1-flash-lite-image) ----
+    const interactionModels = ['gemini-nano-banana-2.1', 'gemini-3-pro-image', 'gemini-3.1-flash-lite-image'];
+    const interactionInput = validRefs.map(r => ({
+      type: 'image',
+      mime_type: r.mime_type,
+      data: r.data
+    }));
+    interactionInput.push({ type: 'text', text: promptText });
+
+    for (const modelName of interactionModels) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Api-Revision': '2026-05-20'
+          },
+          body: JSON.stringify({
+            model: modelName,
+            input: interactionInput,
+            response_format: { type: 'image', aspect_ratio: ratio },
+            store: false
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const extracted = extractImageFromGeminiResponse(data);
+          if (extracted) return extracted;
+          attemptErrors.push(`${modelName}(interactions): 응답에 이미지 없음`);
+        } else {
+          const errTxt = await res.text().catch(() => '');
+          attemptErrors.push(`${modelName}(interactions) HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
+          // 401/403 API 키 자체 오류면 즉시 중단
+          if (res.status === 401 || (res.status === 400 && /API_KEY_INVALID/i.test(errTxt))) {
+            throw new Error(`API 키 오류 (HTTP ${res.status}): 유효한 Google Gemini API 키를 확인해 주세요.`);
+          }
+        }
+      } catch (err) {
+        if (/API 키 오류/.test(err.message)) throw err;
+        attemptErrors.push(`${modelName}(interactions): ${err.message}`);
       }
     }
-    inputParts.push({ type: 'text', text: promptText });
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Api-Revision': '2026-05-20'
-      },
-      body: JSON.stringify({
-        model: 'gemini-nano-banana-2.1',
-        input: inputParts,
-        response_format: { type: 'image', aspect_ratio: '16:9' },
-        store: false
-      })
-    });
-    if (!res.ok) throw new Error(`Gemini Nano Banana HTTP ${res.status}`);
-    const data = await res.json();
-    const steps = data.steps || [];
-    for (let i = steps.length - 1; i >= 0; i--) {
-      if (steps[i].type === 'model_output' && Array.isArray(steps[i].content)) {
-        const imgPart = steps[i].content.find(c => c.type === 'image' && c.data);
+    // ---- 2순위: 브라우저 CORS 커스텀 헤더 제약 우회용 표준 v1beta REST 폴백 ----
+    const fallbackModels = ['gemini-nano-banana-2.1', 'gemini-3-pro-image', 'gemini-2.5-flash-image'];
+    const parts = validRefs.map(r => ({
+      inlineData: { mimeType: r.mime_type, data: r.data }
+    }));
+    parts.push({ text: promptText });
+
+    for (const modelName of fallbackModels) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              responseModalities: ['IMAGE', 'TEXT'],
+              imageConfig: { aspectRatio: ratio }
+            }
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const extracted = extractImageFromGeminiResponse(data);
+          if (extracted) return extracted;
+          attemptErrors.push(`${modelName}(rest): 응답에 이미지 없음`);
+        } else {
+          const errTxt = await res.text().catch(() => '');
+          attemptErrors.push(`${modelName}(rest) HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
+        }
+      } catch (err) {
+        attemptErrors.push(`${modelName}(rest): ${err.message}`);
+      }
+    }
+
+    throw new Error(attemptErrors.slice(0, 3).join(' | ') || '이미지 생성 API 호출 실패');
+  }
+
+  function extractImageFromGeminiResponse(data) {
+    if (!data) return '';
+    // Interactions API 형식 (steps[].content[])
+    if (Array.isArray(data.steps)) {
+      for (let i = data.steps.length - 1; i >= 0; i--) {
+        const st = data.steps[i];
+        if (st && Array.isArray(st.content)) {
+          const imgPart = st.content.find(c => c && c.type === 'image' && c.data);
+          if (imgPart) {
+            return `data:${imgPart.mime_type || imgPart.mimeType || 'image/png'};base64,${imgPart.data}`;
+          }
+        }
+      }
+    }
+    // output_image 단축 형식
+    if (data.output_image && data.output_image.data) {
+      return `data:${data.output_image.mime_type || 'image/png'};base64,${data.output_image.data}`;
+    }
+    // generateContent REST 형식 (candidates[].content.parts[])
+    if (Array.isArray(data.candidates)) {
+      for (const cand of data.candidates) {
+        const parts = (cand && cand.content && cand.content.parts) || [];
+        const imgPart = parts.find(pt => (pt.inlineData && pt.inlineData.data) || (pt.inline_data && pt.inline_data.data));
         if (imgPart) {
-          return `data:${imgPart.mime_type || 'image/png'};base64,${imgPart.data}`;
+          const inl = imgPart.inlineData || imgPart.inline_data;
+          return `data:${inl.mimeType || inl.mime_type || 'image/png'};base64,${inl.data}`;
         }
       }
     }
-    throw new Error('No image returned from Nano Banana 2.1');
+    return '';
   }
 
-  function createStylizedFallbackImage(sourceUrl, topBadge, caption, ageKey) {
-    return new Promise((resolve) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 768;
-      canvas.height = 432;
-      const ctx = canvas.getContext('2d');
-
-      const toneFilters = {
-        child: 'sepia(0.55) contrast(1.06) brightness(1.05)',
-        youth: 'sepia(0.32) saturate(0.92) contrast(1.05)',
-        middle: 'sepia(0.15) contrast(1.08)',
-        senior: 'saturate(1.04) brightness(1.02)',
-        present: 'none'
-      };
-
-      const finishDraw = (img) => {
-        const g = ctx.createLinearGradient(0, 0, 768, 432);
-        g.addColorStop(0, '#162f24');
-        g.addColorStop(1, '#0d1b14');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 768, 432);
-
-        if (img) {
-          ctx.save();
-          ctx.filter = toneFilters[ageKey] || 'none';
-          const r = Math.max(768 / img.width, 432 / img.height);
-          const dw = img.width * r;
-          const dh = img.height * r;
-          ctx.drawImage(img, (768 - dw) / 2, (432 - dh) / 2, dw, dh);
-          ctx.restore();
-        }
-
-        const ov = ctx.createLinearGradient(0, 240, 0, 432);
-        ov.addColorStop(0, 'rgba(0,0,0,0)');
-        ov.addColorStop(1, 'rgba(10,24,18,0.86)');
-        ctx.fillStyle = ov;
-        ctx.fillRect(0, 240, 768, 192);
-
-        ctx.fillStyle = 'rgba(20,40,31,0.85)';
-        ctx.fillRect(18, 18, 220, 32);
-        ctx.fillStyle = '#e5c36a';
-        ctx.font = 'bold 15px sans-serif';
-        ctx.fillText(topBadge, 30, 39);
-
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 18px serif';
-        ctx.fillText(String(caption || '').slice(0, 46), 22, 404);
-
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
-      };
-
-      if (sourceUrl) {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => finishDraw(img);
-        img.onerror = () => finishDraw(null);
-        img.src = sourceUrl;
-      } else {
-        finishDraw(null);
-      }
-    });
-  }
-
+  // =========================================================================
+  // 4-D. 씬별 스토리보드 멀티 캐릭터 참조 이미지 생성 (주인공 연령별 + 등장 가족 동시 참조!)
+  // =========================================================================
   async function generateSceneImages(singleIdx) {
     if (!currentDocu || !currentDocu.scenes.length) {
       alert('먼저 1단계에서 시나리오 대본을 생성해 주세요.');
+      return;
+    }
+    setStep2ErrorBanner('');
+
+    const workerUrl = getWorkerUrl();
+    const geminiKey = getGeminiKey();
+    if (!workerUrl && !geminiKey) {
+      setStep2ErrorBanner(
+        `<strong>⚠️ 씬 이미지 AI 생성을 위해 Google Gemini API 키(또는 Cloud Run 워커)가 필요합니다.</strong> ` +
+        `<button type="button" class="mini-btn primary" style="margin-left:8px;" onclick="DocuApp.openEngineConfigModal()">🔑 API 키 등록하기</button>`
+      );
+      openEngineConfigModal();
       return;
     }
 
@@ -1264,21 +1646,72 @@ ${sourceText.slice(0, 12000)}
     const barTxt = document.getElementById('step2ProgressText');
     if (bar) bar.style.display = 'block';
 
-    const workerUrl = getWorkerUrl();
-    const geminiKey = getGeminiKey();
+    const styleDesc = STYLE_PROMPTS[currentDocu.settings.visualStyle] || STYLE_PROMPTS.korean_cinematic_film;
+    const allCast = currentDocu.supportingCast || [];
+    const errors = [];
+    let successCount = 0;
 
     for (let t = 0; t < targets.length; t++) {
       const idx = targets[t];
       const sc = currentDocu.scenes[idx];
+      const includeProt = sc.includeProtagonist !== false;
       const anchor = (currentDocu.characterAnchors.ages && currentDocu.characterAnchors.ages[sc.ageStage]) || {};
-      const refUrl = anchor.imageUrl || (currentDocu.characterAnchors.sourcePhotos && currentDocu.characterAnchors.sourcePhotos[0]) || '';
+      const protRefUrl = anchor.imageUrl || (currentDocu.characterAnchors.sourcePhotos && currentDocu.characterAnchors.sourcePhotos[0]) || '';
 
-      if (barTxt) barTxt.textContent = `🎨 SCENE ${idx + 1}/${currentDocu.scenes.length} [${anchor.label || sc.ageStage}] 캐릭터 일관성 이미지 생성 중...`;
+      // 이 씬에 등장하도록 체크된 가족/조연 인물 수집
+      const sceneCastMembers = (sc.supportingCastIds || [])
+        .map(cid => allCast.find(c => c.id === cid))
+        .filter(m => m && m.imageUrl);
+
+      // 멀티 참조 이미지 배열 & 이미지 번호 바인딩 지시문 구성
+      const refItems = [];
+      const bindingLines = [];
+
+      if (includeProt && protRefUrl) {
+        const b64 = await resolveImageToBase64(protRefUrl);
+        if (b64) {
+          const imgNo = refItems.length + 1;
+          refItems.push({ mime_type: b64.mime_type, data: b64.data, label: 'protagonist' });
+          bindingLines.push(
+            `- Reference Image ${imgNo} is the MAIN PROTAGONIST (${currentDocu.protagonist.name}, depicted at ${anchor.label || sc.ageStage}). Strictly preserve their exact face, identity, and age from Reference Image ${imgNo}.`
+          );
+        }
+      }
+
+      const workerSupportingPayload = [];
+      for (const member of sceneCastMembers) {
+        const b64 = await resolveImageToBase64(member.imageUrl);
+        if (b64) {
+          const imgNo = refItems.length + 1;
+          refItems.push({ mime_type: b64.mime_type, data: b64.data, label: member.role });
+          const noteStr = member.appearanceNote ? ` (${member.appearanceNote})` : '';
+          bindingLines.push(
+            `- Reference Image ${imgNo} is supporting family character "${member.name || member.role}" (relationship: ${member.role})${noteStr}. Strictly preserve their exact face and likeness from Reference Image ${imgNo}.`
+          );
+          workerSupportingPayload.push({
+            name: member.name || member.role,
+            role: member.role,
+            appearance_note: member.appearanceNote || '',
+            image_url: `data:${b64.mime_type};base64,${b64.data}`
+          });
+        }
+      }
+
+      const castNamesTxt = sceneCastMembers.length
+        ? ` + ${sceneCastMembers.map(m => `${m.role}(${m.name || '사진'})`).join(', ')}`
+        : '';
+      if (barTxt) {
+        barTxt.textContent = `🎨 SCENE ${idx + 1}/${currentDocu.scenes.length} [${includeProt ? (anchor.label || sc.ageStage) : '풍경'}${castNamesTxt}] 멀티 캐릭터 참조 생성 중...`;
+      }
 
       let imgUrl = '';
+      let lastErrMsg = '';
 
       if (workerUrl) {
         try {
+          const protDataUrl = (includeProt && refItems[0] && refItems[0].label === 'protagonist')
+            ? `data:${refItems[0].mime_type};base64,${refItems[0].data}`
+            : '';
           const res = await fetch(`${workerUrl}/api/v1/scenes/images`, {
             method: 'POST',
             headers: {
@@ -1290,79 +1723,99 @@ ${sourceText.slice(0, 12000)}
               docu_id: currentDocu.id,
               scene_no: sc.sceneNo,
               age_stage: sc.ageStage,
-              anchor_image_url: refUrl,
-              prompt_en: sc.imagePromptEn,
+              include_protagonist: includeProt,
+              anchor_image_url: protDataUrl,
+              supporting_cast: workerSupportingPayload,
+              prompt_en: sc.imagePromptEn || sc.visualDesc,
               visual_style: currentDocu.settings.visualStyle
             })
           });
           if (res.ok) {
             const d = await res.json();
             if (d.image_url) imgUrl = d.image_url;
+          } else {
+            lastErrMsg = `워커 HTTP ${res.status}`;
           }
         } catch (err) {
-          console.warn('[Worker Scene Image Fallback]', err);
+          lastErrMsg = err.message;
         }
       }
 
       if (!imgUrl && geminiKey) {
         try {
-          const fullPrompt = `Keep the exact protagonist face and identity from the attached reference portrait (${anchor.label || sc.ageStage}). Scene: ${sc.imagePromptEn}. Aspect ratio 16:9 widescreen cinema frame, no text overlay.`;
-          imgUrl = await callGeminiImageGen(geminiKey, fullPrompt, refUrl);
+          const bindingHeader = bindingLines.length
+            ? `[MULTI-CHARACTER FACE CONSISTENCY — MUST FOLLOW STRICTLY]\n${bindingLines.join('\n')}\nShow ALL referenced people naturally interacting together in the scene below without swapping faces.\n\n`
+            : '';
+          const fullPrompt =
+            `${bindingHeader}` +
+            `[SCENE DESCRIPTION (${sc.eraYear || ''})]\n` +
+            `${sc.imagePromptEn || sc.visualDesc}\n` +
+            `Korean narrative context: ${sc.visualDesc || sc.narration}\n` +
+            `Visual Style: ${styleDesc}. Widescreen 16:9 cinema documentary frame, authentic Korean historical atmosphere, zero text or subtitles.`;
+          imgUrl = await callGeminiImageGen(geminiKey, fullPrompt, refItems, '16:9');
         } catch (gErr) {
-          console.warn('[Gemini Direct Scene Image Fallback]', gErr);
+          lastErrMsg = gErr.message || String(gErr);
+          console.warn(`[Gemini Scene ${sc.sceneNo} Error]`, gErr);
         }
       }
 
-      if (!imgUrl) {
-        imgUrl = await createStylizedFallbackImage(refUrl, `SCENE ${String(sc.sceneNo).padStart(2, '0')} · ${sc.eraYear}`, sc.visualDesc || sc.subtitle, sc.ageStage);
+      if (imgUrl) {
+        sc.imageUrl = imgUrl;
+        currentDocu.quota.usedImageGen = (currentDocu.quota.usedImageGen || 0) + 1;
+        if (idx === 0 && (!currentDocu.outputs.posterImage || isDefaultDemoPhoto(currentDocu.outputs.posterImage))) {
+          currentDocu.outputs.posterImage = imgUrl;
+        }
+        successCount++;
+        renderSceneImageGridOnly();
+      } else {
+        errors.push(`SCENE ${String(sc.sceneNo).padStart(2, '0')}: ${lastErrMsg || '생성 실패'}`);
       }
-
-      sc.imageUrl = imgUrl;
-      currentDocu.quota.usedImageGen = (currentDocu.quota.usedImageGen || 0) + 1;
-      if (idx === 0 && !currentDocu.outputs.posterImage) {
-        currentDocu.outputs.posterImage = imgUrl;
-      }
-      renderStep2Images();
     }
 
     if (bar) bar.style.display = 'none';
     await persistCurrentDocu(true);
-    showToast(`🎨 ${targets.length}개 씬의 캐릭터 일관성 이미지 생성이 완료되었습니다!`);
+    renderStep2Images();
+
+    if (errors.length) {
+      setStep2ErrorBanner(
+        `<strong>⚠️ 씬 이미지 생성 결과: ${successCount}건 성공 / ${errors.length}건 실패</strong><br>` +
+        `<div style="font-family:monospace; font-size:0.75rem; margin-top:4px; white-space:pre-line;">${esc(errors.slice(0, 5).join('\n'))}</div>`
+      );
+      showToast(`⚠️ ${successCount}건 성공, ${errors.length}건 실패`, 'warn');
+    } else {
+      showToast(`🎨 ${successCount}개 씬의 멀티 캐릭터 일관성 이미지 생성 완료!`);
+    }
   }
 
   async function uploadCustomSceneImage(idx, e) {
     const file = e && e.target && e.target.files && e.target.files[0];
     if (!file || !currentDocu || !currentDocu.scenes[idx]) return;
-    let url = '';
-    if (global.YebaekMedia && typeof global.YebaekMedia.uploadFileToFirebaseStorage === 'function') {
-      const up = await global.YebaekMedia.uploadFileToFirebaseStorage(file, `docu_scenes/${currentDocu.id}`);
-      if (up.ok && up.url) url = up.url;
-    }
-    if (!url) url = await compressImageFileToDataUrl(file, 960);
-
-    currentDocu.scenes[idx].imageUrl = url;
+    const res = await uploadPhotoWithCache(file, `docu_scenes/${currentDocu.id}`, 960);
+    currentDocu.scenes[idx].imageUrl = res.url;
+    if (e && e.target) e.target.value = '';
     await persistCurrentDocu(true);
-    renderStep2Images();
+    renderSceneImageGridOnly();
     showToast(`📷 SCENE ${idx + 1} 이미지가 실제 사진으로 교체되었습니다.`);
   }
 
   function renderStep2Images() {
     if (!currentDocu) return;
-    // 1) 원본 기준 사진 리스트
+    // 1) 주인공 원본 기준 사진 리스트
     const srcGrid = document.getElementById('sourcePhotosGrid');
     const sources = currentDocu.characterAnchors.sourcePhotos || [];
     if (srcGrid) {
       srcGrid.innerHTML = sources.length
         ? sources.map((u, i) => `
-          <div style="position:relative; width:74px; height:74px; border-radius:10px; overflow:hidden; border:1.5px solid #c29b38;">
+          <div style="position:relative; width:78px; height:78px; border-radius:10px; overflow:hidden; border:2px solid ${i === 0 ? '#c29b38' : '#cbd5e1'};">
             <img src="${esc(u)}" style="width:100%; height:100%; object-fit:cover;" />
-            <button type="button" onclick="DocuApp.removeSourcePhoto(${i})" style="position:absolute; top:2px; right:2px; background:rgba(0,0,0,0.7); color:#fff; border:none; border-radius:50%; width:20px; height:20px; font-size:0.7rem; cursor:pointer;">✕</button>
+            ${i === 0 ? '<span style="position:absolute; bottom:0; left:0; right:0; background:rgba(20,40,31,0.85); color:#f6e7c1; font-size:0.62rem; text-align:center; font-weight:800; padding:1px 0;">대표 원본</span>' : ''}
+            <button type="button" onclick="DocuApp.removeSourcePhoto(${i})" style="position:absolute; top:2px; right:2px; background:rgba(0,0,0,0.72); color:#fff; border:none; border-radius:50%; width:20px; height:20px; font-size:0.7rem; cursor:pointer;">✕</button>
           </div>
         `).join('')
-        : '<span style="font-size:0.8rem; color:#64748b;">등록된 기준 사진이 없습니다. 오른쪽 버튼으로 주인공 어르신 정면 사진을 올려주세요.</span>';
+        : '<span style="font-size:0.8rem; color:#64748b;">등록된 주인공 원본 사진이 없습니다. 오른쪽 <strong>[📸 주인공 원본 사진 등록]</strong> 버튼으로 어르신 정면 사진을 올려주세요.</span>';
     }
 
-    // 2) 연령별 5종 기준 캐릭터 시트
+    // 2) 주인공 연령별 5종 기준 캐릭터 시트
     const anchorGrid = document.getElementById('ageAnchorsGrid');
     if (anchorGrid) {
       const order = ['child', 'youth', 'middle', 'senior', 'present'];
@@ -1373,13 +1826,13 @@ ${sourceText.slice(0, 12000)}
             <div class="anchor-img-box">
               ${item.imageUrl
                 ? `<img src="${esc(item.imageUrl)}" alt="${esc(item.label)}" />`
-                : `<div class="anchor-placeholder">👤<br/>${esc(item.label)}</div>`}
-              <span class="anchor-src-tag">${item.source === 'photo' ? '📷 실제사진' : '✨ AI생성'}</span>
+                : `<div class="anchor-placeholder">👤<br/>${esc(item.label)}<br/><span style="font-size:0.68rem; opacity:0.7;">원본 참조 대기</span></div>`}
+              <span class="anchor-src-tag">${item.source === 'photo' ? '📷 실제사진' : '✨ AI 연령변환'}</span>
             </div>
             <div style="padding:10px;">
               <div style="font-weight:850; font-size:0.84rem; color:#14281f; margin-bottom:6px;">${esc(item.label)}</div>
               <div style="display:flex; gap:4px; flex-wrap:wrap;">
-                <button type="button" class="mini-btn" onclick="DocuApp.generateAgeAnchorSheet('${k}')">✨ 생성</button>
+                <button type="button" class="mini-btn primary" onclick="DocuApp.generateAgeAnchorSheet('${k}')">✨ AI 생성</button>
                 <label class="mini-btn" style="cursor:pointer;">📷 옛사진<input type="file" accept="image/*" style="display:none;" onchange="DocuApp.uploadAgeAnchorPhoto('${k}', event)" /></label>
                 <button type="button" class="mini-btn ${item.approved ? 'ok' : ''}" onclick="DocuApp.toggleAnchorApprove('${k}')">${item.approved ? '✓ 확정' : '확인'}</button>
               </div>
@@ -1389,36 +1842,113 @@ ${sourceText.slice(0, 12000)}
       }).join('');
     }
 
-    // 3) 씬별 스토리보드 이미지 그리드
-    const grid = document.getElementById('scenesImageGrid');
-    if (grid) {
-      const scenes = currentDocu.scenes || [];
-      grid.innerHTML = scenes.map((sc, idx) => {
-        const ageMeta = AGE_META[sc.ageStage] || AGE_META.present;
-        return `
-          <div class="story-img-card">
-            <div class="story-img-wrap">
-              ${sc.imageUrl
-                ? `<img src="${esc(sc.imageUrl)}" alt="Scene ${sc.sceneNo}" />`
-                : `<div style="display:flex; align-items:center; justify-content:center; height:100%; color:#94a3b8; font-size:0.82rem; flex-direction:column; gap:6px;"><span>🖼️</span><span>이미지 미생성</span></div>`}
-              <span class="story-scene-badge">SCENE ${String(sc.sceneNo).padStart(2, '0')} · ${esc(sc.eraYear)}</span>
-              <span class="story-age-badge" style="background:${ageMeta.badgeColor};">👤 ${esc(ageMeta.label)} 참조</span>
-            </div>
-            <div style="padding:10px 12px;">
-              <div style="font-size:0.79rem; color:#1e293b; font-weight:700; line-height:1.45; margin-bottom:6px; min-height:36px;">${esc(sc.subtitle || sc.narration)}</div>
-              <input type="text" class="studio-input" style="font-size:0.72rem; padding:6px 8px; margin-bottom:8px; font-family:monospace;" value="${esc(sc.imagePromptEn)}" onchange="DocuApp.updateSceneField(${idx}, 'imagePromptEn', this.value)" />
-              <div style="display:flex; justify-content:space-between; gap:6px;">
-                <button type="button" class="mini-btn primary" onclick="DocuApp.generateSceneImages(${idx})">✨ 재생성</button>
-                <label class="mini-btn" style="cursor:pointer;">📷 실제 사진 교체<input type="file" accept="image/*" style="display:none;" onchange="DocuApp.uploadCustomSceneImage(${idx}, event)" /></label>
-              </div>
-            </div>
+    // 3) 등장인물(아내·자녀·부모·손주) 등록 그리드 (나이별 생성 없이 시나리오 등장 시 참조!)
+    const castGrid = document.getElementById('supportingCastGrid');
+    if (castGrid) {
+      const cast = currentDocu.supportingCast || [];
+      if (!cast.length) {
+        castGrid.innerHTML = `
+          <div style="grid-column:1/-1; background:#f8fafc; border:1.5px dashed #cbd5e1; border-radius:12px; padding:20px; text-align:center; color:#64748b; font-size:0.82rem;">
+            아직 등록된 가족·등장인물이 없습니다. 위 버튼(<strong>[➕ 아내/남편] [➕ 아들] [➕ 딸] [➕ 어머니/아버지]</strong>)으로 사진을 등록하면<br>
+            <strong>나이별 생성 없이</strong> 시나리오에 등장하는 씬에서만 자동으로 해당 인물 사진을 참조하여 이미지를 생성합니다.
           </div>
         `;
-      }).join('');
+      } else {
+        castGrid.innerHTML = cast.map(m => {
+          const linkedCnt = (currentDocu.scenes || []).filter(s => (s.supportingCastIds || []).includes(m.id)).length;
+          return `
+            <div class="cast-card">
+              <div style="display:flex; gap:10px; align-items:flex-start;">
+                <label class="cast-avatar-box" title="클릭하여 인물 사진 업로드">
+                  ${m.imageUrl
+                    ? `<img src="${esc(m.imageUrl)}" alt="${esc(m.name || m.role)}" />`
+                    : `<div style="text-align:center; font-size:0.7rem; color:#64748b; line-height:1.3;">📷<br/>사진등록</div>`}
+                  <input type="file" accept="image/*" style="display:none;" onchange="DocuApp.uploadSupportingCastPhoto('${esc(m.id)}', event)" />
+                </label>
+                <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:4px;">
+                    <span style="background:#eef4ef; color:#1e3d2f; font-size:0.72rem; font-weight:850; padding:2px 8px; border-radius:999px;">${esc(m.icon || '👤')} ${esc(m.role)} · ${linkedCnt}씬 등장</span>
+                    <button type="button" onclick="DocuApp.removeSupportingCast('${esc(m.id)}')" style="border:none; background:none; color:#ef4444; cursor:pointer; font-size:0.8rem; font-weight:800;" title="삭제">✕</button>
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 0.8fr; gap:5px;">
+                    <input type="text" class="mini-input" value="${esc(m.name)}" placeholder="성함 (예: 이영자 여사)" onchange="DocuApp.updateSupportingCastField('${esc(m.id)}', 'name', this.value)" />
+                    <input type="text" class="mini-input" value="${esc(m.role)}" placeholder="관계 (아내/아들)" onchange="DocuApp.updateSupportingCastField('${esc(m.id)}', 'role', this.value)" />
+                  </div>
+                  <input type="text" class="mini-input" value="${esc(m.keywords)}" placeholder="시나리오 자동매칭 키워드 (예: 아내, 이영자, 결혼)" onchange="DocuApp.updateSupportingCastField('${esc(m.id)}', 'keywords', this.value)" title="시나리오 대본에 이 단어가 나오면 자동으로 씬에 참조 연결됩니다" />
+                  <input type="text" class="mini-input" value="${esc(m.appearanceNote)}" placeholder="외모/복장 메모 (선택: 온화한 미소, 한복 등)" onchange="DocuApp.updateSupportingCastField('${esc(m.id)}', 'appearanceNote', this.value)" />
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
     }
+
+    // 4) 씬별 스토리보드 이미지 그리드
+    renderSceneImageGridOnly();
 
     const qEl = document.getElementById('step2QuotaInfo');
     if (qEl) qEl.textContent = `이미지 생성 쿼터: ${currentDocu.quota.usedImageGen || 0} / ${currentDocu.quota.maxImageGen || 60}회`;
+  }
+
+  function renderSceneImageGridOnly() {
+    const grid = document.getElementById('scenesImageGrid');
+    if (!grid || !currentDocu) return;
+    const scenes = currentDocu.scenes || [];
+    const cast = currentDocu.supportingCast || [];
+
+    grid.innerHTML = scenes.map((sc, idx) => {
+      const ageMeta = AGE_META[sc.ageStage] || AGE_META.present;
+      const includeProt = sc.includeProtagonist !== false;
+      const activeCastIds = sc.supportingCastIds || [];
+
+      const castChipsHtml = cast.map(m => {
+        const active = activeCastIds.includes(m.id);
+        const hasPhoto = !!m.imageUrl;
+        return `
+          <button type="button" class="cast-chip ${active ? 'active' : ''}" onclick="DocuApp.toggleSceneSupportingCast(${idx}, '${esc(m.id)}')" title="${hasPhoto ? '클릭하여 이 씬 참조 ON/OFF' : '사진을 먼저 등록해 주세요'}">
+            ${active ? '☑' : '☐'} ${esc(m.icon || '👤')} ${esc(m.name || m.role)}${hasPhoto ? '' : ' (사진없음)'}
+          </button>
+        `;
+      }).join('');
+
+      const activeCastBadges = cast
+        .filter(m => activeCastIds.includes(m.id) && m.imageUrl)
+        .map(m => `<span class="story-cast-mini-badge">${esc(m.icon || '👤')} ${esc(m.name || m.role)}</span>`)
+        .join('');
+
+      return `
+        <div class="story-img-card">
+          <div class="story-img-wrap">
+            ${sc.imageUrl
+              ? `<img src="${esc(sc.imageUrl)}" alt="Scene ${sc.sceneNo}" />`
+              : `<div style="display:flex; align-items:center; justify-content:center; height:100%; color:#94a3b8; font-size:0.82rem; flex-direction:column; gap:6px;"><span>🖼️</span><span>이미지 미생성</span></div>`}
+            <span class="story-scene-badge">SCENE ${String(sc.sceneNo).padStart(2, '0')} · ${esc(sc.eraYear)}</span>
+            <div style="position:absolute; bottom:6px; right:6px; display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+              ${includeProt ? `<span class="story-age-badge" style="position:static; background:${ageMeta.badgeColor};">👤 ${esc(ageMeta.label)}</span>` : '<span class="story-age-badge" style="position:static; background:#475569;">🌄 풍경/인물제외</span>'}
+              ${activeCastBadges}
+            </div>
+          </div>
+          <div style="padding:10px 12px;">
+            <div style="font-size:0.79rem; color:#1e293b; font-weight:700; line-height:1.45; margin-bottom:6px; min-height:34px;">${esc(sc.subtitle || sc.narration)}</div>
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:6px 8px; margin-bottom:8px;">
+              <div style="font-size:0.68rem; font-weight:850; color:#475569; margin-bottom:4px;">👥 이 씬에 참조할 인물 (클릭 선택)</div>
+              <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                <button type="button" class="cast-chip ${includeProt ? 'active-prot' : ''}" onclick="DocuApp.toggleSceneProtagonist(${idx})">
+                  ${includeProt ? '☑' : '☐'} 👤 주인공(${esc(ageMeta.label.split(' ')[0])})
+                </button>
+                ${castChipsHtml || '<span style="font-size:0.69rem; color:#94a3b8; padding:2px 4px;">위에서 가족 사진 등록 시 여기에 표시됩니다</span>'}
+              </div>
+            </div>
+            <input type="text" class="studio-input" style="font-size:0.72rem; padding:6px 8px; margin-bottom:8px; font-family:monospace;" value="${esc(sc.imagePromptEn)}" onchange="DocuApp.updateSceneField(${idx}, 'imagePromptEn', this.value)" />
+            <div style="display:flex; justify-content:space-between; gap:6px;">
+              <button type="button" class="mini-btn primary" onclick="DocuApp.generateSceneImages(${idx})">✨ 멀티참조 생성</button>
+              <label class="mini-btn" style="cursor:pointer;">📷 실제 사진 교체<input type="file" accept="image/*" style="display:none;" onchange="DocuApp.uploadCustomSceneImage(${idx}, event)" /></label>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
   }
 
   // =========================================================================
@@ -1950,6 +2480,13 @@ ${sourceText.slice(0, 12000)}
     removeSourcePhoto,
     uploadAgeAnchorPhoto,
     toggleAnchorApprove,
+    addSupportingCast,
+    updateSupportingCastField,
+    uploadSupportingCastPhoto,
+    removeSupportingCast,
+    autoMatchSupportingCastToScenes,
+    toggleSceneSupportingCast,
+    toggleSceneProtagonist,
     generateAgeAnchorSheet,
     generateSceneImages,
     uploadCustomSceneImage,

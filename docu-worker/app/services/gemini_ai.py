@@ -177,19 +177,55 @@ def generate_scene_image(
     age_stage: str,
     visual_style: str = "korean_cinematic_film",
     aspect_ratio: str = "16:9",
+    include_protagonist: bool = True,
+    supporting_cast: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[bytes, str]:
-    """확정된 연령별 기준 얼굴을 참조(Subject Reference)하여 씬 이미지를 일관성 있게 생성합니다."""
+    """
+    확정된 주인공 연령별 기준 얼굴 + 이 씬에 등장하는 가족/조연 인물(아내·자녀·부모 등) 사진을
+    멀티-이미지 레퍼런스 퓨전으로 동시 참조하여 씬 이미지를 일관성 있게 생성합니다.
+    """
     client = _get_client(timeout_sec=180)
     style_desc = STYLE_GUIDE.get(visual_style, STYLE_GUIDE["korean_cinematic_film"])
 
     input_parts: List[Dict[str, Any]] = []
-    decoded = _decode_image_input(anchor_image_url)
-    if decoded:
-        mime, b64 = decoded
-        input_parts.append({"type": "image", "mime_type": mime, "data": b64})
+    binding_lines: List[str] = []
+
+    if include_protagonist and anchor_image_url:
+        decoded = _decode_image_input(anchor_image_url)
+        if decoded:
+            mime, b64 = decoded
+            img_no = len(input_parts) + 1
+            input_parts.append({"type": "image", "mime_type": mime, "data": b64})
+            binding_lines.append(
+                f"- Reference Image {img_no} is the MAIN PROTAGONIST (depicted at {age_stage} stage). "
+                f"Strictly preserve their exact face, identity, and age from Reference Image {img_no}."
+            )
+
+    for member in (supporting_cast or [])[:6]:
+        m_url = member.get("image_url") or ""
+        decoded = _decode_image_input(m_url)
+        if decoded:
+            mime, b64 = decoded
+            img_no = len(input_parts) + 1
+            input_parts.append({"type": "image", "mime_type": mime, "data": b64})
+            m_name = member.get("name") or member.get("role") or "family member"
+            m_role = member.get("role") or "family"
+            m_note = f" ({member.get('appearance_note')})" if member.get("appearance_note") else ""
+            binding_lines.append(
+                f"- Reference Image {img_no} is supporting character '{m_name}' (role: {m_role}){m_note}. "
+                f"Strictly preserve their exact face and likeness from Reference Image {img_no}."
+            )
+
+    binding_header = ""
+    if binding_lines:
+        binding_header = (
+            "[MULTI-CHARACTER FACE CONSISTENCY — MUST FOLLOW STRICTLY]\n"
+            + "\n".join(binding_lines)
+            + "\nShow ALL referenced people naturally interacting together in the scene without swapping faces.\n\n"
+        )
 
     full_prompt = (
-        f"Keep the exact protagonist face, identity, and age ({age_stage}) from the attached reference character portrait. "
+        f"{binding_header}"
         f"Scene description: {prompt_en}. "
         f"Visual style: {style_desc}. Cinematic framing, natural Korean historical authenticity, no text, no captions, no watermark."
     )
